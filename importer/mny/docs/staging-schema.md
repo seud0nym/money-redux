@@ -169,7 +169,7 @@ One row per side of a cash transaction (Money `TRN`). These rows are left out, a
 | `id` | no | `htrn` |
 | `account_id` | no | |
 | `posted_on` | no | |
-| `number` | yes | cheque or reference number |
+| `number` | yes | cheque or reference number, as Money shows it (without the marker and padding of `TRN.szId`) |
 | `payee_id` | yes | |
 | `memo` | yes | |
 | `amount_cents` | no | signed for this account |

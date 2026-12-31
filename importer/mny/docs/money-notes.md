@@ -95,8 +95,17 @@ using structure only (see `privacy-and-logging.md`).
 
 - Rows with a null `hacct` are not account transactions: skip and count.
 - `amt` is a decimal; convert to integer cents exactly, never through floating point.
-- `dt` is the date. `szId` carries the cheque/reference number with a leading marker character that the old code strips
-  (`szId[1..]`). **(unverified)** what that first character means.
+- `dt` is the date.
+- `szId` is the cheque or reference number: a marker character, then the number. **Verified on the synthetic sample**
+  (2026-12-31, issue #722) against what was typed in Money and what its loan pages show:
+  - `0`: a number of digits only, padded with spaces on the left to 12 characters, 13 in all with the marker (`12` is
+    stored as `0`, ten spaces, `12`). Money numbers loan payments itself in this form.
+  - `1`: any other number, as typed, with no padding (`2A6` is stored as `12A6`, `VOID` as `1VOID`).
+  - Null when the transaction has no number. A voided transaction keeps the number it has.
+  - The importer (`TxnNumbers`) takes the marker and the padding off, so the number is as Money shows it. Any other
+    form is kept as it is and counted (`TXN_NUMBER_FORM_UNKNOWN`). That includes digits only after a `1`, never seen:
+    it could be a number with no marker. **(unverified)** that a real file has only the two forms, and how Money
+    stores a number of digits with zeros in front, which the importer keeps.
 - `lHpay` is the payee id, `-1` meaning none. `lHcls1` and `lHcls2` are classifications, `-1` meaning none.
 - `grftt` is a flag bit field. The old code uses bit 8 for voided and bits 14, 17, 18, 19 and 21 together for excluded.
   Excluded rows are skipped (count them by reason); voided rows are kept with `is_void = 1`. Keep the raw value in

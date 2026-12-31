@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -295,6 +296,18 @@ class MnyImportSampleTest {
         assertEquals(
             4, bk.dsl().fetchCount(SCHEDULE_SPLIT, SCHEDULE_SPLIT.LOAN_PART.eq(part)), part);
       }
+      // A loan's payment numbers are as Money shows them (issue 722).
+      assertEquals(
+          IntStream.rangeClosed(1, 12).mapToObj(String::valueOf).toList(),
+          bk.dsl()
+              .select(TXN.NUMBER)
+              .from(TXN)
+              .join(ACCOUNT)
+              .on(ACCOUNT.ID.eq(TXN.ACCOUNT_ID))
+              .where(ACCOUNT.NAME.eq("Car Loan"))
+              .and(TXN.NUMBER.isNotNull())
+              .orderBy(TXN.POSTED_ON)
+              .fetch(TXN.NUMBER));
       // Amount methods.
       assertEquals(
           1,

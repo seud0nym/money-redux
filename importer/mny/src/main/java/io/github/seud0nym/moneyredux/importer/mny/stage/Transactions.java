@@ -324,7 +324,7 @@ public final class Transactions {
               r.htrn(),
               r.hacct(),
               date,
-              MoneyValues.clean(r.szId()),
+              TxnNumbers.shown(r.szId(), tally),
               payee,
               r.memo(),
               cents,

@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -163,7 +164,8 @@ class SyntheticSampleTest {
     assertEquals(0, r.exit(), "extract failed:\n" + r.console());
     // Nothing from the sample (file names, the password, account or security names) may be logged.
     String output = r.all();
-    List<String> secrets = new ArrayList<>(List.of("sample.mny", "passworded", PASSWORD));
+    List<String> secrets =
+        new ArrayList<>(List.of("sample.mny", "passworded", PASSWORD, "X523417"));
     secrets.addAll(BALANCES.keySet().stream().filter(n -> n.length() > 6).toList());
     secrets.addAll(HOLDINGS.keySet().stream().map(h -> h.substring(h.indexOf(" / ") + 3)).toList());
     for (String secret : secrets) {
@@ -171,6 +173,7 @@ class SyntheticSampleTest {
           output.contains(secret),
           "extract output leaked sample text (index " + secrets.indexOf(secret) + ")");
     }
+    assertFalse(output.contains("TXN_NUMBER_FORM_UNKNOWN"), "every number's form is understood");
     return out.resolve("staging.sqlite");
   }
 
@@ -295,6 +298,25 @@ class SyntheticSampleTest {
               "SELECT amount_method, COUNT(*) FROM schedule WHERE src_cc_pmt = 1"
                   + " GROUP BY amount_method"),
           "card payment templates are fixed");
+
+      // Payment numbers as Money's loan pages show them, without its marker and padding.
+      assertEquals(
+          IntStream.rangeClosed(1, 12).mapToObj(String::valueOf).toList(),
+          strings(
+              c,
+              "SELECT t.number FROM txn t JOIN account a ON a.id = t.account_id"
+                  + " WHERE a.name = 'Car Loan' AND t.number IS NOT NULL ORDER BY t.posted_on"),
+          "Car Loan payment numbers");
+      assertEquals(
+          Map.of("payments", 53L, "with a number of another form", 0L),
+          longs(
+              c,
+              "SELECT 'payments', COUNT(t.number) FROM txn t JOIN account a ON a.id = t.account_id"
+                  + " WHERE a.kind = 'loan' UNION ALL"
+                  + " SELECT 'with a number of another form', COUNT(*) FROM txn t"
+                  + " JOIN account a ON a.id = t.account_id"
+                  + " WHERE a.kind = 'loan' AND t.number GLOB '*[^0-9]*'"),
+          "loan payment numbers");
 
       // Institutions, favourites, limits and notes (sample-account_balances.csv).
       assertEquals(
@@ -503,7 +525,29 @@ class SyntheticSampleTest {
 
   @Test
   void sampleMatchesKnownValues() throws Exception {
-    assertSampleValues(extract("sample.mny", null, "plain"));
+    Path staging = extract("sample.mny", null, "plain");
+    assertSampleValues(staging);
+    // Numbers typed in Money, digits only or not (sample README). passworded.mny has none.
+    try (Connection c = open(staging)) {
+      assertEquals(
+          List.of(
+              "Bank 2026-11-01 VOID",
+              "Bank 2026-11-16 123456",
+              "Cheque with Overdraft 2026-07-14 1",
+              "Cheque with Overdraft 2026-08-14 2",
+              "Cheque with Overdraft 2026-09-14 3",
+              "Cheque with Overdraft 2026-10-14 4",
+              "Cheque with Overdraft 2026-11-15 5",
+              "Cheque with Overdraft 2026-12-01 6",
+              "Credit Card Loyalty 2026-11-30 X523417",
+              "Savings 2000-01-01 2A6"),
+          strings(
+              c,
+              "SELECT a.name || ' ' || t.posted_on || ' ' || t.number FROM txn t"
+                  + " JOIN account a ON a.id = t.account_id"
+                  + " WHERE a.kind <> 'loan' AND t.number IS NOT NULL ORDER BY 1"),
+          "transaction numbers");
+    }
   }
 
   @Test

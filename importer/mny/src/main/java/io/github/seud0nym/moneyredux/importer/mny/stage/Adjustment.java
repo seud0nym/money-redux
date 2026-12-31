@@ -284,6 +284,8 @@ public enum Adjustment {
   PAYEE_DANGLING,
   /** Category id pointed at no category; the split is uncategorised. */
   CATEGORY_DANGLING,
+  /** Transaction number (TRN.szId) in a form not understood; kept as Money stores it. */
+  TXN_NUMBER_FORM_UNKNOWN,
   /** Cleared state code unknown; uncleared used. */
   CLEARED_STATE_UNKNOWN,
   /**

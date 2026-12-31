@@ -764,6 +764,37 @@ class ReimportTest {
     assertTrue(bk.logged().contains("sync_action=REPLACED_APP_EDITS"));
   }
 
+  /**
+   * Books imported before issue 722 hold Money's marker and padding in a transaction's number. A
+   * re-import puts them right: Money's change, not one of the user's.
+   */
+  @Test
+  void aNumberImportedWithMoneysMarkerIsPutRight() {
+    run(
+        money()
+            .set("txn", 1001, "number", "0          12")
+            .set("txn", 1006, "number", "0      123456"));
+    // The user had put one right already: it is as Money's, so nothing is replaced.
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.NUMBER, "123456")
+        .set(TXN.UPDATED_AT_MS, lastFinish() + 1_000)
+        .where(TXN.MNY_ID.eq(1006L))
+        .execute();
+
+    ImportResult r =
+        run(money().set("txn", 1001, "number", "12").set("txn", 1006, "number", "123456"));
+
+    assertEquals("12", numberOf(1001));
+    assertEquals("123456", numberOf(1006));
+    assertEquals(1L, r.synced("txn", SyncAction.UPDATED));
+    assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS), "not the user's changes");
+  }
+
+  private String numberOf(long mnyId) {
+    return bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(mnyId)).fetchSingle().getNumber();
+  }
+
   @Test
   void aChangeInMoneyToARowTheAppDidNotEditIsNotCountedAsReplaced() {
     run(money());
