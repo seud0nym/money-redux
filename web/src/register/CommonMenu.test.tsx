@@ -334,11 +334,17 @@ it('names the button after the type chosen', async () => {
   expect(sent('GET', '/api/accounts/{uid}/transfer-targets')).toHaveLength(0)
 })
 
-it('uses a card account\u2019s names', async () => {
+it('offers a card only Common transfers', async () => {
+  const user = userEvent.setup()
   kind = 'credit_card'
   renderPage()
   const form = await entryForm()
-  expect(within(form).getByRole('button', { name: 'Common charges' })).toBeInTheDocument()
+  const common = () => within(form).queryByRole('button', { name: /^Common/ })
+  expect(common()).not.toBeInTheDocument()
+  await typedIn(user, form, 'Credit')
+  expect(common()).not.toBeInTheDocument()
+  await typedIn(user, form, 'Transfer')
+  expect(common()).toHaveAccessibleName('Common transfers')
 })
 
 it('lists this account\u2019s bills of the type\u2019s direction', async () => {

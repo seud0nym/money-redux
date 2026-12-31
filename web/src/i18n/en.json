@@ -258,8 +258,6 @@
       "button": {
         "payment": "Common payments",
         "deposit": "Common deposits",
-        "charge": "Common charges",
-        "credit": "Common credits",
         "increase": "Common increases",
         "decrease": "Common decreases",
         "transfer": "Common transfers"

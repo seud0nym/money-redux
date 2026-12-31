@@ -32,7 +32,8 @@ export interface CommonMenuProps {
 /**
  * The entry form's button for what is entered often, following the form's type: this account's
  * scheduled bills of that direction, or for a transfer the accounts to transfer to. A bill chosen is
- * shown for review and then entered as the Bills page enters it, leaving the form as it is.
+ * shown for review and then entered as the Bills page enters it, leaving the form as it is. As in
+ * Money, a credit card has the button for transfers only.
  */
 export function CommonMenu({ type, ctx, accounts, onTransferTo }: CommonMenuProps) {
   const { t } = useTranslation()
@@ -46,7 +47,7 @@ export function CommonMenu({ type, ctx, accounts, onTransferTo }: CommonMenuProp
   const bills = useBills(undefined, !transfer && (opened || chosen !== undefined))
   const units = useMinorUnits().data
   const names = typeNames(ctx.kind)
-  if (!names) return null
+  if (!names || (ctx.kind === 'credit_card' && !transfer)) return null
 
   function review(bill: Bill) {
     enter.reset()
