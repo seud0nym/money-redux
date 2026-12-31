@@ -296,6 +296,8 @@ export function useImportEvents(): boolean {
           /** Of a book message: the book's id. */
           id?: string
           entity?: string
+          /** Of a change message: the row's uid. */
+          uid?: string
           status?: ImportStatus
           state?: BookStatus['state']
           encrypted?: boolean
@@ -343,6 +345,9 @@ export function useImportEvents(): boolean {
         // A schedule changed, or one of its bills was entered: by a window, or by the server when due.
         if (message.type === 'change' && message.entity === 'schedule') {
           refreshAfterBill(client)
+          // An editor open on it reads it again but keeps what it first read, so nothing typed is
+          // lost and its next save is refused as stale.
+          void client.invalidateQueries({ queryKey: ['schedule', message.uid] })
           for (const key of [
             'spending',
             'card-payment',
