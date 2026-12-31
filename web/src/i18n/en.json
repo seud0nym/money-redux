@@ -1385,7 +1385,7 @@
     "machineKey": {
       "title": "Machine key",
       "intro": "A machine key lets the server open the book by itself when it starts, without anyone typing the password. Save it in a file outside the server's data folder, and name that file in the server's book-key-file setting.",
-      "severalBooks": "One file serves all the server's books. If it already has a key for another book, add this book's key on a new line and leave the other lines as they are.",
+      "severalBooks": "One file serves all the server's books. If it already has a key for another book, add this book's key on a new line. Each key must then be on one line: if the one already there is broken over several, join it first.",
       "protects": "It protects the book when a backup or the book file alone is stolen. It does not protect a stolen server: whoever has the server with the key file on it can open the book.",
       "present": "This book has a machine key.",
       "absent": "This book has no machine key.",
