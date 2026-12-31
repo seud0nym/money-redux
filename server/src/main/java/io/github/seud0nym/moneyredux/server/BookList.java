@@ -43,6 +43,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
@@ -431,6 +432,17 @@ final class BookList {
               boolean isOutside = Path.of(b.place()).isAbsolute();
               return new Listed(b.id(), b.name(), at, isOutside ? at.getParent() : null);
             })
+        .toList();
+  }
+
+  /**
+   * Where each book's file is, also of those a server does not open, and of those being made in a
+   * folder the user chose, which {@link #prepare} may find finished.
+   */
+  synchronized List<Path> files() {
+    return Stream.concat(
+            books.values().stream().map(Entry::place), making.values().stream().map(Noted::place))
+        .map(dataDir::resolve)
         .toList();
   }
 

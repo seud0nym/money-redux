@@ -566,6 +566,7 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     post.mockResolvedValueOnce({ data: { machineKey: MACHINE_KEY } })
     const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
     expect(await screen.findByTestId('machine-key-state')).toHaveTextContent('no machine key')
+    expect(screen.getByText(/add this book's key on a new line/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Make a machine key' }))
     await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Make a machine key' }))

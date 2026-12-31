@@ -19,7 +19,8 @@ type Open = 'make' | 'revoke' | null
  * Settings → Machine key (docs/schema-design.md D18.5), for an encrypted book in a window that may
  * send secrets: make a machine key, shown once, or revoke it, each after the password is typed
  * again. The key is held in this component's state only, and dropped by *Done* or by leaving the
- * page. Its download holds the key alone, so it can be the file that `book-key-file` names.
+ * page. Its download holds the key alone, on one line, so it can be the file that `book-key-file`
+ * names, or be added to the one that holds other books' keys.
  */
 export function MachineKeySettings() {
   const { t } = useTranslation()
@@ -77,6 +78,7 @@ export function MachineKeySettings() {
     <Stack gap="sm">
       <Title order={3}>{t('book.machineKey.title')}</Title>
       <Text size="sm">{t('book.machineKey.intro')}</Text>
+      <Text size="sm">{t('book.machineKey.severalBooks')}</Text>
       <Text size="sm">{t('book.machineKey.protects')}</Text>
       {present.isError ? (
         <Alert color="red" role="alert">

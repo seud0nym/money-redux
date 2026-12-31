@@ -36,8 +36,8 @@ import java.util.Set;
  * @param allowPlainSecrets server mode: let a client that is neither loopback nor behind a trusted
  *     proxy reporting HTTPS send and receive passwords and keys (docs/schema-design.md D18.5); only
  *     from a flag or the environment, never the properties file; always false in standalone
- * @param bookKeyFile server mode: the machine key file that unlocks an encrypted book at start
- *     (D18.5), or null; a relative setting is taken from the working folder; always null in
+ * @param bookKeyFile server mode: the file with the machine keys that unlock encrypted books at
+ *     start (D18.5), or null; a relative setting is taken from the working folder; always null in
  *     standalone
  * @param newWindow standalone: whether a launch that finds a window open opens another one instead
  *     of bringing the open one forward; always false in server mode

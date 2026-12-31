@@ -2054,7 +2054,7 @@ How it is used:
 #### D18.5 Server mode unlock (Confirmed: unlock in the browser, plus an optional machine key file)
 
 > **With several books** (`docs/architecture.md`, Several books; decided in issue #494), "everyone who signs in" becomes everyone on the book's list. A sign-in unlocks
-> at most the book that person used last, and `book-key-file` may hold a machine key for each of several books. Only the sign-in is built (issue #612).
+> at most the book that person used last, and `book-key-file` may hold a machine key for each of several books (built: issues #612 and #616).
 
 - **Browser unlock (always available).** The server starts locked, exactly as standalone. Anyone who signs in sees the unlock screen; whoever knows the password unlocks the book for the household until the server
   stops. An unlocked book is open to everyone who signs in (#437). Encryption
@@ -2078,12 +2078,18 @@ How it is used:
   user makes it after unlocking (*Settings → Machine key*, shown once, like the recovery key); deleting the wrap
   revokes it. The operator mounts it as a container secret. At start the server reads it, unwraps, and opens the
   book unlocked. The checks, made before it is read:
-  - It must not be inside the data folder or beside the book (a backup of one would then carry both): refused
+  - It must not be inside the data folder or beside any book in the list (a backup of one would then carry both): refused
     with `config.invalid` (`BOOK_KEY_FILE_IN_DATA_DIR`, `book-key-file`), never the path.
   - Group or others can write to it: refused (`BOOK_KEY_FILE_NOT_PRIVATE`).
   - Group or others can read it: the warning `server.book_key_file_readable`, not a refusal. Docker and Kubernetes
     mount secrets as 0444 or 0644, and inside the container there is one user.
   - If it does not unwrap, the server logs `book.unlock_failed` and starts locked; browser unlock still works.
+  - *One file for several books (#616).* A file whose whole text is one key, however it is spaced or broken over lines, holds that
+    key. Otherwise each line that is not blank is a key of its own. Lines that are not are counted
+    (`server.book_key_file_lines_invalid`, with `MACHINE_KEY_INVALID` and the count, never the line) and the others are used. At
+    start the file is read once. Each encrypted book tries the keys on its machine wrap, which costs nothing as there is no KDF:
+    the one that opens it is its own, and that the others do not is no failure. A book that none opens logs
+    `book.unlock_failed` once and starts locked. The keys are zeroed once every book has been tried.
   - The key itself is only ever in that file, never in an environment variable or a flag. Those show up in
     `docker inspect`, in process listings and in crash reports. The file's *path* is an ordinary setting
     (flag, `MONEYREDUX_BOOK_KEY_FILE` or `money-redux.properties`) and, like every path, is never logged.
@@ -2106,7 +2112,7 @@ How it is used:
   text is the recovery key's form (`MachineKey`, Crockford base32 with its checksum, whitespace allowed), so a
   damaged file is caught before an unlock is tried. `MachineKeyFile.check` refuses the file at start
   (`config.invalid`, exit 2) when it is missing or not a regular file (`BOOK_KEY_FILE_UNUSABLE`, a reason added
-  here), inside the data folder or the book's folder, as given or with links followed
+  here), inside the data folder or the folder of a book in the list, as given or with links followed
   (`BOOK_KEY_FILE_IN_DATA_DIR`), or writable by group or others (`BOOK_KEY_FILE_NOT_PRIVATE`), and warns when they
   can read it. Contents that cannot be read or do not unwrap (`MACHINE_KEY_INVALID`, `UNLOCK_FAILED`) log
   `book.unlock_failed`, and the server starts locked.
@@ -2288,10 +2294,10 @@ the routes), with Settings → Security in the web:
   stands, and the book is durable by then, so a start can finish whatever a power cut undoes.
 - **Rotation makes a new key file**, whose wraps are bound to the new data key. The password's wrap is made from the
   password typed again. The machine key's (D18.5) can be made only with the machine key, which the server does not keep:
-  step 1 checks and reads `book-key-file` again, and if the key in it opens the old machine wrap, the new key file gets
+  step 1 checks and reads `book-key-file` again, and if a key in it opens the old machine wrap, the new key file gets
   one for the same machine key, and the server goes on unlocking by itself (issue #311). A leaked recovery key does not
   give away the machine key, so keeping it does not weaken the rotation. With no such file (standalone, say), or one
-  that is refused (as at start: `config.invalid`), cannot be read or holds another key, the machine wrap goes: step 1
+  that is refused (as at start: `config.invalid`), cannot be read or holds only other keys, the machine wrap goes: step 1
   answers `machineKeyDropped: true`, and the screen says before step 2 that the server will no longer unlock the book by
   itself until a new machine key is made. It then starts locked, except that a file that is still refused at the next
   start stops the start (D18.5) until it is put right or `book-key-file` is removed. Changing the password with the

@@ -12,6 +12,7 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * The checks on the machine key file, {@code book-key-file} (docs/schema-design.md D18.5), made at
@@ -20,10 +21,11 @@ import java.util.Set;
  *
  * <ul>
  *   <li>It must be a regular file (a link to one is followed), else {@code BOOK_KEY_FILE_UNUSABLE}.
- *   <li>It must not be inside the data folder or the book's folder (the real book's too, when the
- *       book file is a link), as given or once links are followed: a backup of one would then carry
- *       both the book and the key that opens it ({@code BOOK_KEY_FILE_IN_DATA_DIR}). Nor inside the
- *       import temp folder, which every start empties, wherever its link leads.
+ *   <li>It must not be inside the data folder or the folder of any book in the list (the real
+ *       book's too, when the book file is a link), as given or once links are followed: a backup of
+ *       one would then carry both a book and the key that opens it ({@code
+ *       BOOK_KEY_FILE_IN_DATA_DIR}). Nor inside the import temp folder, which every start empties,
+ *       wherever its link leads.
  *   <li>Group or others must not be able to write to it ({@code BOOK_KEY_FILE_NOT_PRIVATE}): they
  *       could replace it.
  *   <li>Group or others being able to read it is logged ({@code server.book_key_file_readable}),
@@ -40,9 +42,11 @@ final class MachineKeyFile {
   /**
    * Checks {@link Config#bookKeyFile()}, if one is set; logs the warning when others can read it.
    *
+   * @param books the files of the books in the list ({@link BookList#files}); the place {@code
+   *     book-file} names is always checked
    * @throws ConfigException with {@link ConfigKey#BOOK_KEY_FILE} and the reason it is refused
    */
-  static void check(Config config, Log log) throws ConfigException {
+  static void check(Config config, List<Path> books, Log log) throws ConfigException {
     Path given = config.bookKeyFile();
     if (given == null) {
       return;
@@ -60,7 +64,7 @@ final class MachineKeyFile {
     } catch (IOException | RuntimeException e) {
       throw refused(ConfigException.Reason.BOOK_KEY_FILE_UNUSABLE);
     }
-    for (Path folder : protectedFolders(config)) {
+    for (Path folder : protectedFolders(config, books)) {
       if (file.startsWith(folder) || real.startsWith(folder)) {
         throw refused(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR);
       }
@@ -85,43 +89,86 @@ final class MachineKeyFile {
   }
 
   /**
-   * The machine key, read while the server runs (the recovery key is being replaced, D18.6): the
-   * file may have changed since the start, so {@link #check}'s checks are made again first.
+   * The machine keys, read while the server runs (a recovery key is being replaced, D18.6): the
+   * file and the list may have changed since the start, so {@link #check}'s checks are made again
+   * first.
    *
-   * @return 32 bytes, which the caller zeroes; null if no file is set, it is refused ({@code
+   * @return the keys, which the caller zeroes; none if no file is set, it is refused ({@code
    *     config.invalid}, as at start) or it holds no machine key ({@code book.unlock_failed})
    */
-  static byte[] checkAndRead(Config config, Log log) {
+  static List<byte[]> checkAndRead(Config config, List<Path> books, Log log) {
     if (config.bookKeyFile() == null) {
-      return null;
+      return List.of();
     }
     try {
-      check(config, log);
-      return MachineKey.read(config.bookKeyFile(), log);
+      check(config, books, log);
+      return MachineKey.readAll(config.bookKeyFile(), log);
     } catch (ConfigException e) {
       log.event(Code.CONFIG_INVALID)
           .with(Field.CONFIG_REASON, e.reason())
           .with(Field.CONFIG_KEY, e.key())
           .emit();
-      return null;
+      return List.of();
     } catch (BookKeyException e) {
       // Logged by MachineKey with its reason.
-      return null;
+      return List.of();
     }
   }
 
   /**
-   * The data folder, the book's folder and the import temp folder that every start empties: each as
-   * given, once normalised, and, where it exists, with links followed. Links are followed on the
-   * path as given, before any "..", as opening it does: normalising first could name another
-   * folder. When the book file itself is a link, the folder of the real book too.
+   * The machine keys for the books of one start, whose caller has made {@link #check}'s checks: the
+   * file is read once, when the first encrypted book asks, and the keys are zeroed at the end.
    */
-  private static List<Path> protectedFolders(Config config) {
+  static final class Keys implements AutoCloseable {
+
+    private final Config config;
+    private final Log log;
+    private List<byte[]> keys;
+
+    Keys(Config config, Log log) {
+      this.config = config;
+      this.log = log;
+    }
+
+    /** None if no file is set or it holds none ({@code book.unlock_failed}, logged once). */
+    List<byte[]> get() {
+      if (keys == null) {
+        try {
+          keys =
+              config.bookKeyFile() == null
+                  ? List.of()
+                  : MachineKey.readAll(config.bookKeyFile(), log);
+        } catch (BookKeyException e) {
+          // Logged by MachineKey with its reason.
+          keys = List.of();
+        }
+      }
+      return keys;
+    }
+
+    @Override
+    public void close() {
+      if (keys != null) {
+        MachineKey.zero(keys);
+      }
+    }
+  }
+
+  /**
+   * The data folder, each book's folder and the import temp folder that every start empties: each
+   * as given, once normalised, and, where it exists, with links followed. Links are followed on the
+   * path as given, before any "..", as opening it does: normalising first could name another
+   * folder. When a book file itself is a link, the folder of the real book too.
+   */
+  private static List<Path> protectedFolders(Config config, List<Path> books) {
     List<Path> folders = new ArrayList<>();
     Path data = config.dataDir().toAbsolutePath();
-    Path book = config.bookFile().toAbsolutePath();
-    addReal(folders, book, true);
-    Path[] given = {data, book.getParent(), data.resolve(ImportStarter.TEMP_DIR)};
+    List<Path> given = new ArrayList<>(List.of(data, data.resolve(ImportStarter.TEMP_DIR)));
+    for (Path file : Stream.concat(Stream.of(config.bookFile()), books.stream()).toList()) {
+      Path book = file.toAbsolutePath();
+      addReal(folders, book, true);
+      given.add(book.getParent());
+    }
     for (Path folder : given) {
       if (folder == null) {
         continue;

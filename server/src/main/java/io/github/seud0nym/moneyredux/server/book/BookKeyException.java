@@ -41,8 +41,8 @@ public final class BookKeyException extends RuntimeException implements FailureW
      */
     BOOK_KEY_FILE_SYNC_FAILED,
     /**
-     * The machine key file ({@code book-key-file}, D18.5) does not hold a machine key: it could not
-     * be read, is too large, or its characters or checksum are wrong.
+     * The machine key file ({@code book-key-file}, D18.5), or a line of it, does not hold a machine
+     * key: it could not be read, is too large, or its characters or checksum are wrong.
      */
     MACHINE_KEY_INVALID
   }

@@ -252,6 +252,28 @@ public final class KeyFile {
     return unwrap(holder, secret, Runtime.getRuntime().maxMemory());
   }
 
+  /**
+   * The one of these machine keys that is this book's: a server's file can hold a key for each of
+   * several books.
+   *
+   * @return that element itself, not a copy
+   * @throws BookKeyException {@code UNLOCK_FAILED} if there is no machine wrap or none opens it
+   */
+  public byte[] ownMachineKey(List<byte[]> machineKeys) {
+    for (byte[] machineKey : machineKeys) {
+      try {
+        Arrays.fill(unwrap(MACHINE, machineKey), (byte) 0);
+        return machineKey;
+      } catch (BookKeyException e) {
+        if (e.reason() != BookKeyException.Reason.UNLOCK_FAILED) {
+          throw e;
+        }
+        // Another book's: the next may be this one's.
+      }
+    }
+    throw new BookKeyException(BookKeyException.Reason.UNLOCK_FAILED);
+  }
+
   byte[] unwrap(String holder, byte[] secret, long maxHeapBytes) {
     Wrap wrap =
         wraps.stream()

@@ -5,10 +5,8 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookFiles;
-import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.book.BookLock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
-import io.github.seud0nym.moneyredux.server.book.MachineKey;
 import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
@@ -21,7 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
-import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
@@ -31,10 +29,10 @@ import java.util.function.Supplier;
  * Opens a book at its place (docs/schema-design.md D18.4, D18.9) and returns the {@link BookHolder}
  * that serves it. It never makes a book: with no file the holder is {@code NO_BOOK}, and setup
  * makes it, encrypted from its first byte or plain. A plain book is opened at once and given its
- * user; an encrypted one starts {@code LOCKED} and is opened at unlock, or at once with the machine
- * key in server mode when {@code book-key-file} is set (D18.5). A plain book that is damaged, or a
- * file that is no book, starts {@code DAMAGED}, so that there is a screen to restore a backup from
- * (D13). {@link Books} says which books are opened.
+ * user; an encrypted one starts {@code LOCKED} and is opened at unlock, or at once with its machine
+ * key in server mode when {@code book-key-file} holds that (D18.5). A plain book that is damaged,
+ * or a file that is no book, starts {@code DAMAGED}, so that there is a screen to restore a backup
+ * from (D13). {@link Books} says which books are opened.
  */
 final class BookStarter {
 
@@ -48,6 +46,8 @@ final class BookStarter {
    *     setup); an existing user's settings are left as they are
    * @param extractor reads a Money file, for an import
    * @param turn shared by the books, so that one import runs at a time
+   * @param machineKeys the server's machine keys, asked for if the book is encrypted, or none; the
+   *     caller zeroes them
    */
   record Place(
       String id,
@@ -55,15 +55,15 @@ final class BookStarter {
       Locale locale,
       UnlockThrottle throttle,
       Extractor extractor,
-      ImportTurn turn) {}
+      ImportTurn turn,
+      Supplier<List<byte[]>> machineKeys) {}
 
   /**
    * Looks at the book's file: absent, the holder is {@code NO_BOOK}; encrypted, {@code LOCKED},
-   * unless the machine key in {@link Config#bookKeyFile()} unlocks it (the caller first makes
-   * {@link MachineKeyFile#check}'s checks); plain, it is opened, migrated and given the {@link
-   * Users#LOCAL} user (decision D17), then {@code UNLOCKED}, or {@code DAMAGED} if that shows that
-   * it is ({@link Book#damaged}). Failures are logged with their reason, never a path or message.
-   * The holder keeps the book's {@link BookLock} until it is closed.
+   * unless one of {@link Place#machineKeys} unlocks it; plain, it is opened, migrated and given the
+   * {@link Users#LOCAL} user (decision D17), then {@code UNLOCKED}, or {@code DAMAGED} if that
+   * shows that it is ({@link Book#damaged}). Failures are logged with their reason, never a path or
+   * message. The holder keeps the book's {@link BookLock} until it is closed.
    *
    * @throws BookException {@code IN_USE} if another app is running on the book, {@code LOCK_FAILED}
    *     if it cannot be locked, or, unless the book is damaged, the reason a plain book could not
@@ -81,7 +81,6 @@ final class BookStarter {
     BookLock lock = parent != null && Files.isDirectory(parent) ? lock(file, log) : null;
     try {
       BookHolder holder = start(config, place, log, lock != null);
-      holder.machineKeyFrom(() -> MachineKeyFile.checkAndRead(config, log));
       if (lock != null) {
         holder.holdUntilClosed(lock);
       }
@@ -178,8 +177,9 @@ final class BookStarter {
     if (encrypted) {
       BookHolder locked =
           new BookHolder(file, log, locale, imports, spool, throttle, BookState.LOCKED, true, null);
-      if (config.bookKeyFile() != null) {
-        unlockWithMachineKey(locked, config.bookKeyFile(), log);
+      List<byte[]> machineKeys = place.machineKeys().get();
+      if (!machineKeys.isEmpty()) {
+        locked.unlockWithMachineKey(machineKeys);
       }
       return locked;
     }
@@ -207,27 +207,6 @@ final class BookStarter {
         return damaged.get();
       }
       throw e;
-    }
-  }
-
-  /**
-   * Server mode with {@code book-key-file}: reads the machine key (the caller has already made
-   * {@link MachineKeyFile#check}'s checks), unlocks the book with it, and zeroes it. If it cannot
-   * be read or does not unwrap, the reason is logged ({@code book.unlock_failed}) and the book
-   * stays locked: browser unlock still works.
-   */
-  private static void unlockWithMachineKey(BookHolder holder, Path keyFile, Log log) {
-    byte[] machineKey;
-    try {
-      machineKey = MachineKey.read(keyFile, log);
-    } catch (BookKeyException e) {
-      // Logged by MachineKey with its reason.
-      return;
-    }
-    try {
-      holder.unlockWithMachineKey(machineKey);
-    } finally {
-      Arrays.fill(machineKey, (byte) 0);
     }
   }
 

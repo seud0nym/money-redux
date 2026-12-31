@@ -896,4 +896,13 @@ class BookListTest {
     Files.writeString(listFile(), NAME + listOf(entry(ID_1, BOOK_DIR + "/" + BOOK_FILE)));
     assertStartRefused("INVALID");
   }
+
+  @Test
+  void theFilesOfTheBooksIncludeOneBeingMadeInAChosenFolder() throws Exception {
+    BookList list = BookList.read(data, log);
+    Path chosen = Files.createDirectory(tmp.resolve("CANARY_CHOSEN_616"));
+    Path place = list.freePlaceIn(chosen);
+    list.startMaking(ID_1, place);
+    assertEquals(List.of(place), BookList.read(data, log).files());
+  }
 }

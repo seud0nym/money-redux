@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedReader;
 import java.io.File;
 import java.net.InetAddress;
@@ -14,6 +15,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -290,5 +292,42 @@ class ServerModeExitTest {
     assertTrue(out.contains("BOOK_KEY_FILE_IN_DATA_DIR"), out);
     assertFalse(out.contains("event=server.started"), out);
     assertFalse(out.contains("machine.key"), out);
+  }
+
+  @Test
+  void aMachineKeyFileBesideAListedBookOutsideTheDataFolderStopsTheStart() throws Exception {
+    Path elsewhere = dataDir().resolveSibling("CANARY_ELSEWHERE");
+    java.nio.file.Files.createDirectories(elsewhere);
+    // Listed by standalone, say: a server does not open it, but a backup of its folder has it.
+    Path list = dataDir().resolve("books.json");
+    java.nio.file.Files.createDirectories(dataDir());
+    java.nio.file.Files.writeString(
+        list,
+        new ObjectMapper()
+            .writeValueAsString(
+                Map.of(
+                    "format",
+                    1,
+                    "books",
+                    List.of(
+                        Map.of(
+                            "id",
+                            "01900000-0000-7000-8000-00000000000a",
+                            "place",
+                            elsewhere.resolve("away.sqlite").toString())),
+                    "lastUsed",
+                    Map.of())));
+    String before = java.nio.file.Files.readString(list);
+    Path keyFile = elsewhere.resolve("machine.key");
+    java.nio.file.Files.writeString(keyFile, "not a key, never read\n");
+    appArgs.add("--book-key-file=" + keyFile);
+    launch();
+
+    assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+    reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+    assertEquals(2, child.exitValue(), this::output);
+    assertTrue(output().contains("BOOK_KEY_FILE_IN_DATA_DIR"), this::output);
+    assertFalse(output().contains("CANARY_ELSEWHERE"), "no path is logged");
+    assertEquals(before, java.nio.file.Files.readString(list));
   }
 }
