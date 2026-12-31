@@ -2,8 +2,9 @@ import { Alert, Button, Group, Text } from '@mantine/core'
 import { useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
+import { FROM_PARAM } from '../bills/place'
 import { useMinorUnits } from '../api/useCurrencies'
 import { useAskUnsaved } from '../app/useAskUnsaved'
 import { today } from '../lib/date'
@@ -12,7 +13,7 @@ import { emptyDraft } from './draft'
 import type { RegisterContext } from './draft'
 import { EditEntry, EntryForm, ViewEntry } from './EntryForm'
 import { typeNames } from './entryTypes'
-import { atTransaction } from './place'
+import { atTransaction, TXN_PARAM } from './place'
 import { TxnMenu } from './TxnMenu'
 import type { Box } from './TxnMenu'
 import { useDeleteTxn, useRefresh } from './useEntry'
@@ -32,6 +33,8 @@ export interface EntryPanel {
   edit: (row: RegisterRow) => void
   /** Asks to delete a row. */
   remove: (row: RegisterRow) => void
+  /** Makes a bill from a row, where one can be. */
+  recur: (row: RegisterRow) => void
   /** Opens a row's menu beside a box in the window. */
   openMenu: (row: RegisterRow, at: Box) => void
   /** The entry row (with its failure notice), the menu and the dialogs. */
@@ -52,7 +55,8 @@ export interface EntryPanel {
  * @param onTyped told, as a stable function, whether something not yet saved is typed
  * @param focus whether the new entry takes the focus when the page opens, if nothing has it
  * @param show the uid of a row to show first, if it is in the list once that is read
- * @param onFind for a page with a menu for each row: goes to the page's filter
+ * @param onFind for a page with a menu for each row: goes to the page's filter. Only such a page
+ *     makes bills from its transactions
  */
 export function useEntryPanel(
   uid: string,
@@ -139,6 +143,32 @@ export function useEntryPanel(
     gridRef.current?.focus(),
   )
 
+  const summary = accountList.find((a) => a.uid === uid)
+  // A bill is paid from an open account that is not an investment one.
+  const billable =
+    onFind !== undefined &&
+    summary !== undefined &&
+    summary.kind !== 'investment' &&
+    !summary.closed
+  // An opening balance or a valuation belongs to its account.
+  const canRecur = (row: RegisterRow) => billable && !row.investment && row.kind === 'standard'
+  const pathname = useLocation().pathname
+
+  /** Opens the new bill form filled in from a transaction, to come back to it here. */
+  function makeBill(txnUid: string) {
+    const back = `${pathname}?${new URLSearchParams({ [TXN_PARAM]: txnUid }).toString()}`
+    const from = new URLSearchParams({ [FROM_PARAM]: txnUid }).toString()
+    void navigate(`/bills/new?${from}`, { state: { back } })
+  }
+
+  function recur(row: RegisterRow) {
+    if (row.uid && canRecur(row)) askUnsaved(() => makeBill(row.uid as string))
+  }
+
+  // Not offered on a row that no bill can be made from, so far as that row is loaded.
+  const edited = rows.find((r) => r.uid === form.editing)
+  const recurEdited = billable && (!edited || canRecur(edited)) ? makeBill : undefined
+
   function openMenu(row: RegisterRow, at: Box, from: HTMLElement | null) {
     setMenu({ uid: row.uid, at, from })
     setMenuOpened(true)
@@ -207,6 +237,7 @@ export function useEntryPanel(
               startSplit={startSplit}
               options={options}
               onDirty={form.onDirty}
+              onRecur={recurEdited}
               onSaved={form.endEdit}
               onCancel={form.endEdit}
               onDelete={form.removeEdited}
@@ -231,6 +262,7 @@ export function useEntryPanel(
               autoFocus={form.focusEntry}
               options={options}
               onDirty={form.onDirty}
+              onRecur={billable ? makeBill : undefined}
               onSaved={(_, draft) => {
                 setEntryDate(draft.postedOn)
                 form.startNew()
@@ -254,6 +286,8 @@ export function useEntryPanel(
           }
           onMark={markAs}
           onMoveCopy={moveOrCopy}
+          onRecur={recur}
+          canRecur={canRecur}
           canMove={takesMoves(accountList.find((a) => a.uid === uid))}
           canMark={canMark}
           onFind={onFind}
@@ -270,6 +304,7 @@ export function useEntryPanel(
     select: form.select,
     edit: editRow,
     remove: form.remove,
+    recur,
     openMenu: (row, at) => openMenu(row, at, gridRef.current),
     element,
     ctx,

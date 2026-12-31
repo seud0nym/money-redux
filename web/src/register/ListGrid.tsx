@@ -55,6 +55,8 @@ export interface ListGridProps<Row extends ListRow> {
   onEdit?: (row: Row) => void
   /** Delete on a row: delete it (after asking). */
   onDelete?: (row: Row) => void
+  /** Ctrl+E on the active row. */
+  onRecur?: (row: Row) => void
   /** A right click or a long press on a row, or the menu key: open its menu beside the box. */
   onMenu?: (row: Row, at: Box) => void
   /** The grid's focusable element, to give focus back to it. */
@@ -101,6 +103,7 @@ export function ListGrid<Row extends ListRow>({
   onSelect,
   onEdit,
   onDelete,
+  onRecur,
   onMenu,
   gridRef,
   tick,
@@ -342,6 +345,13 @@ export function ListGrid<Row extends ListRow>({
       e.preventDefault()
       // Held down, it would tick and untick without end.
       if (!e.repeat) tick.toggle(active)
+      return
+    }
+    // Money's Make Recurring; the browser would take it to its search box.
+    const chord = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey
+    if (active && chord && e.key.toLowerCase() === 'e' && onRecur) {
+      e.preventDefault()
+      onRecur(active)
       return
     }
     if (active && e.key === 'Delete' && onDelete) {

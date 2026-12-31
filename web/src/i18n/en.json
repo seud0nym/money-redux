@@ -325,6 +325,7 @@
       "account": "Account",
       "noAccount": "There is no other open account in the same currency that can take this transaction.",
       "keys": {
+        "recur": "Ctrl+E",
         "edit": "Enter",
         "delete": "Delete",
         "find": "Ctrl+F"
@@ -332,6 +333,7 @@
     },
     "entry": {
       "newTitle": "New transaction",
+      "recur": "Make recurring",
       "editTitle": "Edit transaction",
       "viewTitle": "Selected transaction",
       "new": "New",

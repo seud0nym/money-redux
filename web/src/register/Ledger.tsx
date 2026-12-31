@@ -98,6 +98,7 @@ function LedgerAt({
             onSelect={panel.select}
             onEdit={panel.edit}
             onDelete={panel.remove}
+            onRecur={panel.recur}
             onMenu={panel.openMenu}
             gridRef={gridRef}
           />

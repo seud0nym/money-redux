@@ -17,7 +17,7 @@ import {
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUnsavedDraft } from '../app/unsaved'
 import { useAccounts } from '../accounts/useAccounts'
 import { errorText } from '../api/errors'
@@ -29,9 +29,11 @@ import type { EntryContext, KindBySign, LineDraft, Target } from '../register/dr
 import { PayeePicker, TargetPicker } from '../register/pickers'
 import type { AccountSummary } from '../register/pickers'
 import { SplitEditor } from '../register/SplitEditor'
-import { isUidInUse } from '../register/useEntry'
-import type { PayeeItem } from '../register/useEntry'
+import { isUidInUse, useTxn } from '../register/useEntry'
+import type { PayeeItem, TxnDetail } from '../register/useEntry'
 import { useFormatLocale } from '../settings/FormatSettings'
+import { scheduleFromTxn } from './fromTxn'
+import { FROM_PARAM } from './place'
 import {
   BILL_TYPES,
   CHOSEN_METHODS,
@@ -60,13 +62,31 @@ import type { ScheduleDetail } from './useSchedule'
 /** How many coming dates the preview lists. */
 const PREVIEW = 5
 
-/** The bill screen: `/bills/new` creates a schedule, `/bills/:uid/edit` edits, ends or deletes one. */
+/**
+ * The bill screen: `/bills/new` creates a schedule, `/bills/:uid/edit` edits, ends or deletes one.
+ * Saving or cancelling goes to the list of bills, or to the `back` of the navigation that came here.
+ */
 export function BillScreen() {
   const { uid } = useParams()
+  const from = useSearchParams()[0].get(FROM_PARAM)
+  if (!uid && from) return <FromTxn key={from} txnUid={from} />
   return <BillSession key={uid ?? 'new'} uid={uid} />
 }
 
-function BillSession({ uid }: { uid?: string }) {
+/** A new bill filled in from a transaction, which is read first. */
+function FromTxn({ txnUid }: { txnUid: string }) {
+  const { t } = useTranslation()
+  const txn = useTxn(txnUid)
+  // A read kept from the editor that has just saved it is out of date, so the first fresh one is
+  // waited for. It is held: a later read that fails must not take away a form being typed in.
+  const [first, setFirst] = useState<TxnDetail>()
+  if (!first && txn.isFetchedAfterMount && txn.isSuccess) setFirst(txn.data)
+  if (first) return <BillSession from={first} />
+  if (txn.isError) return <Alert color="red">{errorText(t, txn.error)}</Alert>
+  return <Loader aria-label={t('bills.loading')} />
+}
+
+function BillSession({ uid, from }: { uid?: string; from?: TxnDetail }) {
   const { t } = useTranslation()
   const schedule = useSchedule(uid)
   const accounts = useAccounts()
@@ -101,6 +121,7 @@ function BillSession({ uid }: { uid?: string }) {
     <BillForm
       key={reloads}
       schedule={snapshot}
+      from={from}
       accounts={accounts.data.accounts ?? []}
       units={units.data}
       onReload={() => void reload()}
@@ -110,11 +131,14 @@ function BillSession({ uid }: { uid?: string }) {
 
 function BillForm({
   schedule,
+  from,
   accounts,
   units,
   onReload,
 }: {
   schedule?: ScheduleDetail
+  /** The transaction that a new bill is filled in from. */
+  from?: TxnDetail
   accounts: AccountSummary[]
   units: MinorUnits
   onReload: () => void
@@ -122,6 +146,9 @@ function BillForm({
   const { t } = useTranslation()
   const locale = useFormatLocale()
   const navigate = useNavigate()
+  const back = (useLocation().state as { back?: string } | null)?.back
+  // Not to be come back to with the browser's Back: saving again would make a second bill.
+  const leave = () => void navigate(back ?? '/bills', { replace: back !== undefined })
 
   function contextFor(accountUid: string): EntryContext {
     const account = accounts.find((a) => a.uid === accountUid)
@@ -145,7 +172,9 @@ function BillForm({
   const [stored] = useState<ScheduleDraft | undefined>(() =>
     schedule ? draftFromSchedule(schedule, contextFor(schedule.accountUid ?? '')) : undefined,
   )
-  const [draft, setDraft] = useState<ScheduleDraft>(() => stored ?? newSchedule(today()))
+  const [draft, setDraft] = useState<ScheduleDraft>(
+    () => stored ?? (from ? scheduleFromTxn(from, accounts, contextFor) : newSchedule(today())),
+  )
   useUnsavedDraft(draft)
   // A reminder stored with no account may stay without one.
   const withoutAccount = stored !== undefined && !stored.accountUid
@@ -259,7 +288,7 @@ function BillForm({
         version: draft.version,
         input: toInput(draft, ctx, stored),
       })
-      void navigate('/bills')
+      leave()
     } catch (err) {
       setError(err)
     }
@@ -602,7 +631,7 @@ function BillForm({
                 )}
               </Group>
               <Group gap="xs">
-                <Button variant="default" onClick={() => void navigate('/bills')}>
+                <Button variant="default" onClick={leave}>
                   {t('register.entry.cancel')}
                 </Button>
                 {!ended && (

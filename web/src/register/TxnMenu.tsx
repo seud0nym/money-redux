@@ -22,6 +22,10 @@ export interface TxnMenuProps {
   onGoTo: (accountUid: string, txnUid: string) => void
   onMark: (row: RegisterRow, mark: Mark) => void
   onMoveCopy: (row: RegisterRow, action: MoveOrCopy) => void
+  /** Makes a bill from the transaction. */
+  onRecur: (row: RegisterRow) => void
+  /** Whether a bill can be made from a row. */
+  canRecur: (row: RegisterRow) => boolean
   /** Whether its account's transactions can be moved out of it. */
   canMove: boolean
   /** Whether a transaction can be marked, moved or copied yet. */
@@ -30,6 +34,20 @@ export interface TxnMenuProps {
 }
 
 const OUTSIDE = ['mousedown', 'touchstart']
+
+/** Holds a menu to the room there is on the side it opens. */
+function fitHeight({
+  availableHeight,
+  elements,
+}: {
+  availableHeight: number
+  elements: { floating: HTMLElement }
+}) {
+  Object.assign(elements.floating.style, {
+    maxHeight: `${Math.max(0, availableHeight)}px`,
+    overflowY: 'auto',
+  })
+}
 
 /** The actions on one transaction. */
 export function TxnMenu({
@@ -43,6 +61,8 @@ export function TxnMenu({
   onGoTo,
   onMark,
   onMoveCopy,
+  onRecur,
+  canRecur,
   canMove,
   canMark,
   onFind,
@@ -75,6 +95,8 @@ export function TxnMenu({
       onClose={dismiss}
       position="bottom-start"
       offset={2}
+      // One too tall to fit below or above scrolls, so that every item can be reached.
+      middlewares={{ flip: true, shift: true, size: { padding: 4, apply: fitHeight } }}
       returnFocus={false}
       // Not a key pressed outside, as by default: the one that opens the menu would close it.
       clickOutsideEvents={OUTSIDE}
@@ -117,6 +139,13 @@ export function TxnMenu({
         <Menu.Item disabled={!canCopy} onClick={does(() => onMoveCopy(row, 'copy'))}>
           {t('register.menu.copy.item')}
         </Menu.Item>
+        <Menu.Item
+          disabled={!canRecur(row)}
+          rightSection={<Keys name="recur" />}
+          onClick={does(() => onRecur(row))}
+        >
+          {t('register.entry.recur')}
+        </Menu.Item>
         {accountUid && txnUid && (
           <Menu.Item
             style={{ overflowWrap: 'anywhere' }}
@@ -153,7 +182,7 @@ export function TxnMenu({
 }
 
 /** The keys that do the same in the register: not part of the item's name, and not for a phone. */
-function Keys({ name }: { name: 'edit' | 'delete' | 'find' }) {
+function Keys({ name }: { name: 'edit' | 'delete' | 'find' | 'recur' }) {
   const { t } = useTranslation()
   return (
     <Text size="xs" c="dimmed" visibleFrom="sm" aria-hidden>
