@@ -47,9 +47,38 @@ final class MachineKeyFile {
    * @throws ConfigException with {@link ConfigKey#BOOK_KEY_FILE} and the reason it is refused
    */
   static void check(Config config, List<Path> books, Log log) throws ConfigException {
+    if (config.bookKeyFile() == null) {
+      return;
+    }
+    Path real = checkPlace(config, books);
+    if (!real.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      return;
+    }
+    Set<PosixFilePermission> perms;
+    try {
+      perms = Files.getPosixFilePermissions(real);
+    } catch (IOException | RuntimeException e) {
+      throw refused(ConfigException.Reason.BOOK_KEY_FILE_UNUSABLE);
+    }
+    if (perms.contains(PosixFilePermission.GROUP_WRITE)
+        || perms.contains(PosixFilePermission.OTHERS_WRITE)) {
+      throw refused(ConfigException.Reason.BOOK_KEY_FILE_NOT_PRIVATE);
+    }
+    if (perms.contains(PosixFilePermission.GROUP_READ)
+        || perms.contains(PosixFilePermission.OTHERS_READ)) {
+      log.event(Code.SERVER_BOOK_KEY_FILE_READABLE).emit();
+    }
+  }
+
+  /**
+   * Of {@link #check}'s checks, that there is a file and where it is.
+   *
+   * @return the file with links followed; null if none is set
+   */
+  static Path checkPlace(Config config, List<Path> books) throws ConfigException {
     Path given = config.bookKeyFile();
     if (given == null) {
-      return;
+      return null;
     }
     // The file the server will open: links followed before any "..", as opening it does. Only the
     // lexical form below is normalised, and only to compare it with the folders.
@@ -69,23 +98,7 @@ final class MachineKeyFile {
         throw refused(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR);
       }
     }
-    if (!real.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-      return;
-    }
-    Set<PosixFilePermission> perms;
-    try {
-      perms = Files.getPosixFilePermissions(real);
-    } catch (IOException | RuntimeException e) {
-      throw refused(ConfigException.Reason.BOOK_KEY_FILE_UNUSABLE);
-    }
-    if (perms.contains(PosixFilePermission.GROUP_WRITE)
-        || perms.contains(PosixFilePermission.OTHERS_WRITE)) {
-      throw refused(ConfigException.Reason.BOOK_KEY_FILE_NOT_PRIVATE);
-    }
-    if (perms.contains(PosixFilePermission.GROUP_READ)
-        || perms.contains(PosixFilePermission.OTHERS_READ)) {
-      log.event(Code.SERVER_BOOK_KEY_FILE_READABLE).emit();
-    }
+    return real;
   }
 
   /**

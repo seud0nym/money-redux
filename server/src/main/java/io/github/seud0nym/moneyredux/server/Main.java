@@ -130,18 +130,12 @@ public final class Main {
     Oidc oidc;
     try {
       // Before anything in the data folder is written, even its lock file, which the setting could
-      // name; the list is only read, so that does not need the lock.
-      if (config.bookKeyFile() != null) {
-        MachineKeyFile.check(config, BookList.read(config.dataDir(), log).files(), log);
-      }
+      // name. The list of books is looked at below, once no other app can change it.
+      MachineKeyFile.checkPlace(config, List.of());
       // Reads the client secret; the provider is asked for nothing until someone signs in.
       oidc = config.oidc() == null ? null : Oidc.open(config.oidc(), InstantSource.system());
     } catch (ConfigException e) {
       refuse(e, log);
-      return;
-    } catch (BookListException e) {
-      // Logged with its reason.
-      System.exit(1); // lint-allow-console
       return;
     } catch (RuntimeException e) {
       // Such as a trust store of the operator's that Java cannot read, for the provider's TLS.
@@ -171,6 +165,19 @@ public final class Main {
     }
     if (lock == null) {
       log.event(Code.SERVER_DATA_DIR_IN_USE).emit();
+      System.exit(1); // lint-allow-console
+      return;
+    }
+    // Before the books start, which reads the file if one is encrypted, and changes the list.
+    try {
+      if (config.bookKeyFile() != null) {
+        MachineKeyFile.check(config, BookList.read(config.dataDir(), log).files(), log);
+      }
+    } catch (ConfigException e) {
+      refuse(e, log);
+      return;
+    } catch (BookListException e) {
+      // Logged with its reason.
       System.exit(1); // lint-allow-console
       return;
     }
