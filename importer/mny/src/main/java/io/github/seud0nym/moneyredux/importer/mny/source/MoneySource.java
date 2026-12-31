@@ -19,8 +19,8 @@ import java.util.HexFormat;
 
 /**
  * A read-only view of a Money file. The file itself is never opened: it is copied into a private
- * temp directory, the copy is checked and made read-only, and the copy is opened read-only. Closing
- * deletes the copy.
+ * directory of its own (in the system temp folder, or in a folder the caller chooses), the copy is
+ * checked and made read-only, and the copy is opened read-only. Closing deletes the copy.
  */
 public final class MoneySource implements AutoCloseable {
 
@@ -49,13 +49,23 @@ public final class MoneySource implements AutoCloseable {
   /**
    * Copies and opens {@code source}. {@code password} may be null or empty for a file without one.
    *
+   * @param workParent the folder to make the copy's private directory in, which must exist; null
+   *     for the system temp folder. A process that is killed leaves the copy there, so a caller
+   *     that sweeps a folder of its own at start passes a folder inside it
    * @throws StepFailure on any problem; nothing is left behind
    */
-  public static MoneySource open(Path source, String password, Log log, Faults faults) {
+  public static MoneySource open(
+      Path source, String password, Path workParent, Log log, Faults faults) {
     if (!Files.isRegularFile(source)) {
       throw StepFailure.of(Step.COPY, Reason.SOURCE_NOT_A_FILE);
     }
-    Path workDir = StepFailure.guard(Step.COPY, () -> Files.createTempDirectory("mb-extract-"));
+    Path workDir =
+        StepFailure.guard(
+            Step.COPY,
+            () ->
+                workParent == null
+                    ? Files.createTempDirectory("mb-extract-")
+                    : Files.createTempDirectory(workParent, "mb-extract-"));
     MoneySource ms = new MoneySource(log, workDir, workDir.resolve("copy.bin"));
     try {
       ms.copyFrom(source, faults);

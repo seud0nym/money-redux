@@ -14,6 +14,7 @@ public enum Reason {
   CONFLICTING_OPTIONS,
   SOURCE_NOT_A_FILE,
   OUT_DIR_NOT_A_DIRECTORY,
+  WORK_DIR_NOT_A_DIRECTORY,
   SIZE_MISMATCH,
   /** Two table or column names differ only by case, which SQLite cannot hold apart. */
   NAME_COLLISION,

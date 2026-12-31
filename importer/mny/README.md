@@ -14,10 +14,13 @@ mvn -B verify -pl importer/mny -am   # from the repo root: runs the tests, build
 ## `raw`: archive every Money table
 
 ```
-java -jar importer/mny/target/importer-mny.jar raw --money <file.mny> --out <dir> [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar raw --money <file.mny> --out <dir> [--work <dir>] [--logs <dir>]
 ```
 
-1. Copies the Money file into a private temp directory, checks the copy is the same size, and marks it read-only.
+1. Copies the Money file into a private directory of its own, checks the copy is the same size, and marks it
+   read-only. The directory is made in the system temp folder, or in the folder given with `--work <dir>`. Give a
+   local folder that is not shared or synced, outside the repo: on Windows the copy takes that folder's permissions,
+   and a run that is killed leaves the copy (`mb-extract-*`) there for you to delete.
 2. Opens the copy read-only with jackcess-encrypt (the password, if any, comes from `MONEY_PASSWORD`).
 3. Copies every table into `<dir>/raw.sqlite.tmp`, unchanged.
 4. Checks, table by table: the declared row count, the rows read, the rows written and `COUNT(*)` in SQLite must all
@@ -65,7 +68,7 @@ the text with U+FFFD in place of each unit SQLite cannot hold.
 
 ```
 java -jar importer/mny/target/importer-mny.jar stage   --out <dir> [--raw <file>] [--private <dir> | --no-report] [--full-account-numbers] [--logs <dir>]
-java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--private <dir> | --no-report] [--full-account-numbers] [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--work <dir>] [--private <dir> | --no-report] [--full-account-numbers] [--logs <dir>]
 ```
 
 `stage` reads `<dir>/raw.sqlite` (or `--raw`) read-only and builds `<dir>/staging.sqlite` to the contract in

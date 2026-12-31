@@ -9,8 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.ReadOnlyFile;
+import java.io.OutputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -126,6 +129,28 @@ class MnyExtractorTest {
       assertFalse(names.contains("report"), "a report folder was made");
       assertFalse(names.contains("report.txt"), "a report was written");
     }
+  }
+
+  @Test
+  void theImporterIsToldToCopyTheMoneyFileIntoTheRunsFolder() throws Exception {
+    Path work = workDir("run");
+
+    List<String> args = new MnyExtractor(logs()).arguments(SAMPLE, false, work);
+
+    assertEquals(work.toString(), args.get(args.indexOf("--work") + 1));
+  }
+
+  @Test
+  void theStartUpSweepRemovesAReadOnlyCopyAKilledRunLeft() throws Exception {
+    Path root = workDir("temp");
+    Path dir = Files.createDirectories(root.resolve("import-1").resolve("mb-extract-1"));
+    Path copy = Files.writeString(dir.resolve("copy.bin"), "CANARY_LEFT_COPY");
+    assertTrue(copy.toFile().setReadOnly());
+
+    ImportService.prepareRoot(
+        root, Log.consoleOnly(new PrintStream(OutputStream.nullOutputStream())));
+
+    assertFalse(Files.exists(root.resolve("import-1")));
   }
 
   @Test

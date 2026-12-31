@@ -87,3 +87,6 @@ Thumbs.db
 
 # Claude Code: personal settings stay local; .claude/settings.json is shared.
 .claude/settings.local.json
+
+# The importer's working copy of a Money file (--work), left if a run is killed
+mb-extract-*/
