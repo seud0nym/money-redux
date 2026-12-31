@@ -433,6 +433,11 @@ public final class Books implements AutoCloseable {
           place,
           new UnfinishedBook.Elsewhere() {
             @Override
+            public String id() {
+              return id;
+            }
+
+            @Override
             public void begin() {
               list.startMaking(id, place);
             }
@@ -549,7 +554,6 @@ public final class Books implements AutoCloseable {
         configured = null;
       }
       book.moveTo(file);
-      list.moveTo(id, file);
       holder.listIn(list, id);
       book.opened(holder);
       list.usedBy(Users.LOCAL, id);
@@ -570,18 +574,39 @@ public final class Books implements AutoCloseable {
   }
 
   /**
-   * Starts a book that the user chose, in place of the open one.
+   * Starts a book that the user chose, in place of the open one, and has the list say where it is:
+   * if that cannot be written, nothing has changed, and the choice can be tried again.
    *
    * @param vacant the place of the first book if the book is there, which is then no longer
    *     offered; else null
-   * @throws ApiException as {@link #startedAt} and {@link #leave}
+   * @throws ApiException as {@link #startedAt} and {@link #leave}, or 500 {@code INTERNAL_ERROR} if
+   *     the list could not be written
    */
   private BookHolder startedInPlaceOf(ServedBook vacant, ServedBook book) {
     if (vacant != null && vacant.holderOrNull() != null) {
       // Before the start: it may hold the lock of the book's file.
       leave(vacant);
     }
-    BookHolder holder = inPlaceOfOpenOne(() -> startedAt(book));
+    AtomicReference<Runnable> takeBack = new AtomicReference<>(() -> {});
+    BookHolder holder;
+    try {
+      holder =
+          inPlaceOfOpenOne(
+              () -> {
+                BookHolder started = startedAt(book);
+                try {
+                  takeBack.set(list.putAt(book.id(), book.file()));
+                } catch (BookListException e) {
+                  // Logged with its reason.
+                  started.close();
+                  throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
+                }
+                return started;
+              });
+    } catch (RuntimeException e) {
+      takeBack.get().run();
+      throw e;
+    }
     if (vacant != null) {
       remove(vacant);
     }

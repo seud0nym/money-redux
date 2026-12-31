@@ -404,8 +404,15 @@ open at once: each person picks their own, and each book lists who may open it.
     done, so a finished book is never taken for an unfinished one. A crash between the two leaves no book, except that an
     encrypted one, which cannot be looked into, is kept and listed; opened, it asks for its name.
   - A start looks for these files in `books/` only. A book being made in a folder the user chose is therefore noted in
-    `books.json` (`making`) before its folder is made, and until the book is listed or given up. A start that finds no
-    folder there keeps the note for a later one: the drive may only not be there now.
+    `books.json` (`making`) before its folder is made, and until the book is listed or given up. Nothing is made if the
+    note may not outlast a power cut.
+  - **Whatever is at that place later may be something else,** such as another drive's. The file in the folder therefore
+    holds the note's id, and without it nothing there is deleted or listed. A book that can be seen to have its name is
+    never deleted, whatever the file says.
+  - A start that finds no folder there drops the note only if the folder the user chose is still the same one, told by
+    its inode, or on Windows by the drive's serial number. Otherwise the drive may only not be there now, and the note
+    stays for a later start. That of a drive that never comes back stays for good: this version does nothing with it, and
+    only an older one minds.
   - That file is deleted once the list with the book is on disk. If the list cannot be written, the next start adds the
     book. On a server nobody is on its list then: whoever has the code from the data folder opens it, as after a lost
     list.

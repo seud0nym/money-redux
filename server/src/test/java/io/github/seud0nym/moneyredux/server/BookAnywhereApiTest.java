@@ -986,7 +986,7 @@ class BookAnywhereApiTest {
     name(id);
     stop();
     Path made = elsewhere.resolve(MADE);
-    Files.createFile(made.resolve(FINISHED));
+    Files.writeString(made.resolve(FINISHED), id);
     Files.write(data.resolve("books.json"), unfinishedList);
 
     serve();
@@ -1096,7 +1096,7 @@ class BookAnywhereApiTest {
     stop();
     Files.write(data.resolve("books.json"), list);
     Path made = Files.createDirectories(elsewhere.resolve(MADE));
-    Path marker = Files.write(made.resolve(MARKER), new byte[0]);
+    Path marker = Files.writeString(made.resolve(MARKER), id);
     Files.setPosixFilePermissions(made, PosixFilePermissions.fromString("---------"));
     try {
       assumeTrue(!Files.isReadable(made), "run as a user who may read anywhere");
@@ -1121,18 +1121,195 @@ class BookAnywhereApiTest {
     stop();
     Files.write(data.resolve("books.json"), list);
 
-    // The folder it is mounted on stays behind.
-    serve();
-    assertEquals(id, listFile().required("making").get(0).required("id").asText());
     Files.delete(drive);
     serve();
     assertEquals(id, listFile().required("making").get(0).required("id").asText());
 
+    // The folder it is mounted on stays behind: another one than the note says.
+    Files.createDirectories(drive);
+    ObjectNode other = (ObjectNode) listFile();
+    ((ObjectNode) other.required("making").get(0)).put("chosen", "CANARY_OTHER_617");
+    JSON.writeValue(data.resolve("books.json").toFile(), other);
+    serve();
+    assertEquals(id, listFile().required("making").get(0).required("id").asText());
+
     Files.createDirectories(drive.resolve(MADE));
-    Files.createFile(drive.resolve(MADE).resolve(MARKER));
+    Files.writeString(drive.resolve(MADE).resolve(MARKER), id);
     serve();
     assertEquals(List.of(), namesIn(drive));
     assertFalse(listFile().has("making"));
+  }
+
+  @Test
+  void aNoteOfAnUnfinishedBookThatIsGoneIsDropped() throws Exception {
+    oneBook();
+    String id = placeIn(elsewhere);
+    setupPlain(id);
+    byte[] list = Files.readAllBytes(data.resolve("books.json"));
+    stop();
+    assertEquals(List.of(), namesIn(elsewhere));
+    // As after a start that deleted the folder, and stopped before it wrote the list.
+    Files.write(data.resolve("books.json"), list);
+
+    serve();
+
+    assertFalse(listFile().has("making"));
+    assertEquals(List.of(ID_A), listedIds());
+  }
+
+  @Test
+  void whatAnotherSetupMadeAtThePlaceOfAnUnfinishedBookIsLeftAlone() throws Exception {
+    oneBook();
+    Path made = elsewhere.resolve(MADE);
+    for (String marker : List.of(MARKER, FINISHED)) {
+      for (String held : List.of(ID_B, "")) {
+        String id = placeIn(elsewhere);
+        setupPlain(id);
+        byte[] list = Files.readAllBytes(data.resolve("books.json"));
+        stop();
+        Files.write(data.resolve("books.json"), list);
+        plainBook(made.resolve("book.sqlite"), NAME_B);
+        Files.writeString(made.resolve(marker), held);
+        List<String> names = namesIn(made);
+
+        serve();
+
+        assertEquals(names, namesIn(made));
+        assertEquals(List.of(ID_A), listedIds());
+        assertFalse(listFile().has("making"));
+        for (String name : names) {
+          Files.delete(made.resolve(name));
+        }
+        Files.delete(made);
+      }
+    }
+  }
+
+  @Test
+  void whatAnotherSetupMadeIsLeftAloneWhenABookIsGivenUp() throws Exception {
+    oneBook();
+    String id = placeIn(elsewhere);
+    setupPlain(id);
+    Path made = elsewhere.resolve(MADE);
+    Files.writeString(made.resolve(MARKER), ID_B);
+
+    assertEquals(204, post("/api/books/" + id + "/cancel", null, null).status());
+
+    assertTrue(Files.exists(made.resolve(MARKER)));
+    assertTrue(Files.exists(made.resolve("book.sqlite")));
+    serve();
+    assertTrue(Files.exists(made.resolve("book.sqlite")));
+    assertFalse(listFile().has("making"));
+  }
+
+  @Test
+  void aFinishedBookBesideAMarkerPutBackFromACopyIsListed() throws Exception {
+    oneBook();
+    String id = placeIn(elsewhere);
+    setupPlain(id);
+    byte[] list = Files.readAllBytes(data.resolve("books.json"));
+    name(id);
+    stop();
+    Path made = elsewhere.resolve(MADE);
+    Files.writeString(made.resolve(MARKER), id);
+    Files.write(data.resolve("books.json"), list);
+
+    serve();
+
+    assertTrue(listedIds().contains(id));
+    assertTrue(Files.exists(made.resolve("book.sqlite")));
+    assertFalse(Files.exists(made.resolve(MARKER)));
+    assertFalse(listFile().has("making"));
+  }
+
+  // ---- a list that cannot be written ------------------------------------------------------------
+
+  /** Until the returned folder is deleted. */
+  private Path listCannotBeWritten() throws Exception {
+    return Files.createDirectories(data.resolve("books.json.tmp").resolve("CANARY_IN_THE_WAY"));
+  }
+
+  private void listCanBeWritten(Path inTheWay) throws Exception {
+    Files.delete(inTheWay);
+    Files.delete(inTheWay.getParent());
+  }
+
+  @Test
+  void aBookIsNotOpenedIfTheListCannotSayWhereItIs() throws Exception {
+    oneBook();
+    Path file = elsewhere.resolve(FILE_NAME);
+    plainBook(file, NAME_B);
+    String choice = choose("BOOK", file);
+    Path inTheWay = listCannotBeWritten();
+
+    assertError(fromFile(choice), 500, "INTERNAL_ERROR");
+
+    assertEquals(List.of(ID_A), listedIds());
+    assertEquals("UNLOCKED", state(ID_A));
+    listCanBeWritten(inTheWay);
+    String id = opened(fromFile(choice));
+    assertEquals("UNLOCKED", state(id));
+    assertSame(file, placeOf(id));
+  }
+
+  @Test
+  void aMissingBookIsNotFoundIfTheListCannotSayWhereItIs() throws Exception {
+    Path now = movedBook();
+    Path was = placeOf(ID_B);
+    String choice = choose("BOOK", now);
+    Path inTheWay = listCannotBeWritten();
+
+    assertError(found(ID_B, choice), 500, "INTERNAL_ERROR");
+
+    assertEquals("MISSING", listedBook(ID_B).required("state").asText());
+    assertEquals("UNLOCKED", state(ID_A));
+    listCanBeWritten(inTheWay);
+    assertEquals(was, placeOf(ID_B));
+    ok(found(ID_B, choice));
+    assertEquals("UNLOCKED", state(ID_B));
+    assertSame(now, placeOf(ID_B));
+  }
+
+  @Test
+  void aBookIsNotBegunInAChosenFolderIfThatCannotBeNoted() throws Exception {
+    oneBook();
+    String id = placeIn(elsewhere);
+    Path inTheWay = listCannotBeWritten();
+
+    assertError(
+        post("/api/book/setup/plain", id, "{\"confirmNotEncrypted\":true}"), 500, "INTERNAL_ERROR");
+
+    assertEquals(List.of(), namesIn(elsewhere));
+    listCanBeWritten(inTheWay);
+    setupPlain(id);
+    assertTrue(Files.exists(elsewhere.resolve(MADE).resolve(MARKER)));
+  }
+
+  @Test
+  void aChangeToTheListThatAPowerCutCouldUndoIsNotGoneOnWith() throws Exception {
+    assumeTrue(data.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    oneBook();
+    Path file = elsewhere.resolve(FILE_NAME);
+    plainBook(file, NAME_B);
+    String making = placeIn(Files.createDirectory(elsewhere.resolve("CANARY_CHOSEN_617")));
+    String choice = choose("BOOK", file);
+    // Files in it can be replaced, but the folder not be synced.
+    Files.setPosixFilePermissions(data, PosixFilePermissions.fromString("-wx------"));
+    try {
+      assumeTrue(!Files.isReadable(data), "run as a user who may read anywhere");
+
+      assertError(
+          post("/api/book/setup/plain", making, "{\"confirmNotEncrypted\":true}"),
+          500,
+          "INTERNAL_ERROR");
+      assertEquals(List.of(), namesIn(elsewhere.resolve("CANARY_CHOSEN_617")));
+      assertError(fromFile(choice), 500, "INTERNAL_ERROR");
+      assertEquals(List.of(ID_A), listedIds());
+      assertFalse(listFile().has("making"));
+    } finally {
+      Files.setPosixFilePermissions(data, PosixFilePermissions.fromString("rwx------"));
+    }
+    assertEquals("UNLOCKED", state(opened(fromFile(choice))));
   }
 
   // ---- a missing book ---------------------------------------------------------------------------

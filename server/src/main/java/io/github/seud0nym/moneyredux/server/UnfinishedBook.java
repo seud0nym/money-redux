@@ -14,12 +14,17 @@ import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -47,7 +52,9 @@ import org.jooq.impl.DSL;
  * next start finds the book by that file.
  *
  * <p>A start only looks into {@code books/} by itself: a folder elsewhere is noted in the list of
- * books, before it is made and until it is gone or its book is listed ({@link Elsewhere}).
+ * books, before it is made and until it is gone or its book is listed ({@link Elsewhere}). The
+ * drive there can be another one by then, or the folder be put back from a copy: so {@link #MARKER}
+ * holds the id of the note, and nothing is deleted or listed without it ({@link #markOf}).
  */
 final class UnfinishedBook {
 
@@ -70,6 +77,9 @@ final class UnfinishedBook {
 
   /** For a folder that is not in {@code books/}: the note by which the next start finds it. */
   interface Elsewhere {
+    /** The note's id. */
+    String id();
+
     /**
      * @throws BookListException it could not be written: already logged
      */
@@ -128,7 +138,7 @@ final class UnfinishedBook {
       elsewhere.begin();
       try {
         createIn(file.getParent());
-        mark(Files::createFile);
+        mark(marker -> writeId(marker, elsewhere.id()));
       } catch (IOException | RuntimeException e) {
         elsewhere.done();
         throw e;
@@ -154,6 +164,19 @@ final class UnfinishedBook {
   @FunctionalInterface
   private interface Creator {
     void create(Path file) throws IOException;
+  }
+
+  /** On disk before the first file of the book, which is not deleted without it. */
+  private static void writeId(Path marker, String id) throws IOException {
+    try (FileChannel out =
+        FileChannel.open(marker, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+      ByteBuffer bytes = ByteBuffer.wrap(id.getBytes(StandardCharsets.US_ASCII));
+      while (bytes.hasRemaining()) {
+        out.write(bytes);
+      }
+      out.force(true);
+    }
+    KeyFile.syncFolder(marker);
   }
 
   /** Makes the marker in the folder just made, or takes that away again. */
@@ -230,12 +253,67 @@ final class UnfinishedBook {
 
   /** The setup was given up, and the book is closed: deletes what it made. */
   synchronized void discard() {
-    if (stage != Stage.NONE) {
-      if (delete(file, log) && elsewhere != null) {
-        elsewhere.done();
-      }
-      stage = Stage.NONE;
+    if (stage == Stage.NONE) {
+      return;
     }
+    if (elsewhere == null) {
+      delete(file, log);
+    } else if (markOf(file.getParent(), elsewhere.id()) != Mark.OURS) {
+      // Another drive has its place, or none. The next start finds out what became of it.
+      log.event(Code.BOOK_CLEANUP_FAILED).emit();
+    } else if (delete(file, log)) {
+      elsewhere.done();
+    }
+    stage = Stage.NONE;
+  }
+
+  /** What the markers in a folder that is not in {@code books/} say of a setup. */
+  enum Mark {
+    /** There is none: no setup has left anything to finish or delete. */
+    NONE,
+    /** That setup made the folder. */
+    OURS,
+    /** Another one did. */
+    OTHER,
+    /** That cannot be told, such as for a folder that may not be looked into. */
+    UNKNOWN
+  }
+
+  /**
+   * Whether the setup with this id made the folder. Its files are only to be deleted or listed if
+   * it did.
+   */
+  static Mark markOf(Path folder, String id) {
+    for (String name : List.of(MARKER, FINISHED)) {
+      Path marker = folder.resolve(name);
+      if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
+        continue;
+      }
+      if (!isMarked(folder, name)) {
+        return Mark.UNKNOWN;
+      }
+      try (InputStream in = Files.newInputStream(marker, LinkOption.NOFOLLOW_LINKS)) {
+        // One more than an id has, so that nothing longer is taken for it.
+        String held = new String(in.readNBytes(id.length() + 1), StandardCharsets.US_ASCII);
+        // Cut off before the id was written, it is the only file: there is nothing else to lose.
+        boolean isOurs = held.equals(id) || (held.isEmpty() && isOnlyFile(marker));
+        return isOurs ? Mark.OURS : Mark.OTHER;
+      } catch (IOException | RuntimeException e) {
+        return Mark.UNKNOWN;
+      }
+    }
+    return Mark.NONE;
+  }
+
+  private static boolean isOnlyFile(Path file) throws IOException {
+    try (DirectoryStream<Path> entries = Files.newDirectoryStream(file.getParent())) {
+      for (Path entry : entries) {
+        if (!entry.getFileName().equals(file.getFileName())) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -247,8 +325,7 @@ final class UnfinishedBook {
       return true;
     }
     Path book = folder.resolve(Config.DEFAULT_BOOK_FILE);
-    return isMarked(folder, FINISHED)
-        && (Files.notExists(book, LinkOption.NOFOLLOW_LINKS) || isWithoutName(book, log));
+    return isMarked(folder, FINISHED) && hasName(book, log) == HasName.NO;
   }
 
   /** At start: whether the book in this folder was finished, but perhaps not listed. */
@@ -257,12 +334,12 @@ final class UnfinishedBook {
   }
 
   /**
-   * At start: whether no setup has left anything in this folder to finish or delete. False if that
-   * cannot be told, such as for a folder that may not be looked into.
+   * As {@link #isUnfinished}, for a folder that is not in {@code books/}. There a marker can have
+   * been put back from a copy, beside the book as it is now: one that has its name was finished.
    */
-  static boolean isUnmarked(Path folder) {
-    return Files.notExists(folder.resolve(MARKER), LinkOption.NOFOLLOW_LINKS)
-        && Files.notExists(folder.resolve(FINISHED), LinkOption.NOFOLLOW_LINKS);
+  static boolean isUnfinishedElsewhere(Path folder, Log log) {
+    return isUnfinished(folder, log)
+        && hasName(folder.resolve(Config.DEFAULT_BOOK_FILE), log) != HasName.YES;
   }
 
   /** Whether a setup has begun a book in this folder, and it is not known to be finished. */
@@ -288,18 +365,28 @@ final class UnfinishedBook {
     return Files.isRegularFile(folder.resolve(marker), LinkOption.NOFOLLOW_LINKS);
   }
 
-  /** Whether a book has no {@code book} row; false if that cannot be told. */
-  private static boolean isWithoutName(Path book, Log log) {
+  private enum HasName {
+    YES,
+    NO,
+    /** As for an encrypted book. */
+    UNKNOWN
+  }
+
+  /** Whether a book has a {@code book} row. */
+  private static HasName hasName(Path book, Log log) {
     try {
+      if (Files.notExists(book, LinkOption.NOFOLLOW_LINKS)) {
+        return HasName.NO;
+      }
       if (Book.encryptedOnDisk(book) || !ReadOnlyFile.isUsable(book)) {
-        return false;
+        return HasName.UNKNOWN;
       }
       try (Connection c = ReadOnlyFile.connect(book)) {
-        return !DSL.using(c, SQLDialect.SQLITE).fetchExists(BOOK);
+        return DSL.using(c, SQLDialect.SQLITE).fetchExists(BOOK) ? HasName.YES : HasName.NO;
       }
     } catch (BookException | SQLException | DataAccessException e) {
       log.event(Code.BOOKS_NAME_NOT_READ).with(Field.EXCEPTION, e).emit();
-      return false;
+      return HasName.UNKNOWN;
     }
   }
 

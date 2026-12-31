@@ -163,6 +163,8 @@ routes (404 `NOT_FOUND`).
 - **`POST /api/books/in-folder`** begins another book, as `POST /api/books` does, in a new folder `Money Redux` (or
   `Money Redux 2`, and so on) in the folder chosen.
 - **`POST /api/books/{id}/found`** opens a missing book of the list from the file chosen (`books.found`).
+- **The list is written first:** if `books.json` cannot say for sure where the book is, opening and finding one answer
+  500 `INTERNAL_ERROR` (`books.file_failed`). Nothing has changed then, and the same choice can be sent again.
 - **What is refused,** with 409 and nothing changed: a file that is no book, such as a Microsoft Money file, or is damaged (`BOOK_FILE_NOT_A_BOOK`), that
   another app has open (`BOOK_FILE_IN_USE`) or that cannot be opened (`BOOK_FILE_UNREADABLE`; `book.failed` has the
   reason); one that may be an encrypted book but has no `.keys` file beside it (`BOOK_FILE_NO_KEYS`; send
@@ -171,7 +173,9 @@ routes (404 `NOT_FOUND`).
   with a book, such as its log (`PLACE_RESERVED`). To open a
   `.replaced-` copy that a restore kept, first copy it, with its `.keys` file, under another name.
 - **A book still being made there** is noted in `books.json` as `making`, with its place, so that the next start can delete
-  what an interrupted setup left. An older version of the app does not start with a list that has such a note.
+  what an interrupted setup left. Its `setup-unfinished` file holds the same id: a start deletes or lists nothing there
+  without it. The note stays while the drive is not there; `chosen` tells whether it is. An older version of the app does
+  not start with a list that has such a note: start this version once more with the drive connected, which drops it.
 - **The risks** are told by what the system says of the drive (and, on Windows, of the folder: the Cloud Files API), by the
   names of the usual sync folders, and by the files some services keep in theirs. None found does not mean that there is
   none.

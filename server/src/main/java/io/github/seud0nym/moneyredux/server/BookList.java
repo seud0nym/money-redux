@@ -129,8 +129,14 @@ final class BookList {
       List<Noted> making,
       @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean defaultBookOff) {}
 
-  /** A book that is in no list, as it is being deleted or made. */
-  private record Noted(String id, String place) {
+  /**
+   * A book that is in no list, as it is being deleted or made.
+   *
+   * @param chosen what tells the folder the user chose for a book being made from another at its
+   *     place ({@link #identityOf}); else null
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private record Noted(String id, String place, String chosen) {
     @Override
     public String toString() {
       return "Noted[]"; // Never a place in a log or an error, even by accident.
@@ -476,13 +482,9 @@ final class BookList {
    * @throws BookListException the file could not be written, and nothing is changed: already logged
    */
   synchronized void startMaking(String id, Path bookFile) {
-    making.put(id, new Noted(id, placeOf(bookFile)));
-    try {
-      write();
-    } catch (BookListException e) {
-      making.remove(id);
-      throw failed(log, e);
-    }
+    Path chosen = bookFile.toAbsolutePath().getParent().getParent();
+    making.put(id, new Noted(id, placeOf(bookFile), identityOf(chosen)));
+    writeForSure(() -> making.remove(id));
   }
 
   /** What the setup had made is gone. A failed write is logged: the next start finds nothing. */
@@ -499,22 +501,51 @@ final class BookList {
       Path folder = book.getParent();
       if (find(book) != null) {
         dropMaking(m);
-      } else if (UnfinishedBook.isUnfinished(folder, log)) {
-        if (UnfinishedBook.deleteElsewhere(book, log)) {
+      } else if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) {
+        if (m.chosen() != null && m.chosen().equals(identityOf(folder.getParent()))) {
+          // Not begun, or gone already: a start that deleted it stopped before that was written.
           dropMaking(m);
         }
-      } else if (UnfinishedBook.isFinished(folder, log)
-          && Files.isRegularFile(book, LinkOption.NOFOLLOW_LINKS)) {
-        add(m.id(), nameIn(book), book, null);
-        takenIn.add(book);
-        unsaved = true;
-      } else if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)
-          && UnfinishedBook.isUnmarked(folder)) {
-        // Something else has the place now.
+        // Else its drive may only not be there now: the folder it is mounted on stays behind.
+      } else {
+        switch (UnfinishedBook.markOf(folder, m.id())) {
+          // Something else has the place now.
+          case NONE, OTHER -> dropMaking(m);
+          case OURS -> finishMaking(m, book);
+          case UNKNOWN -> {
+            // A later start may be able to tell.
+          }
+        }
+      }
+    }
+  }
+
+  private void finishMaking(Noted m, Path book) {
+    if (UnfinishedBook.isUnfinishedElsewhere(book.getParent(), log)) {
+      if (UnfinishedBook.deleteElsewhere(book, log)) {
         dropMaking(m);
       }
-      // With no folder the note stays: its drive may only not be there now, which cannot be told
-      // from a setup that had not begun, as the folder a drive is mounted on stays behind.
+    } else if (Files.isRegularFile(book, LinkOption.NOFOLLOW_LINKS)) {
+      add(m.id(), nameIn(book), book, null);
+      takenIn.add(book);
+      unsaved = true;
+    }
+  }
+
+  /**
+   * What tells a folder from another one that is at the same path at another time, such as that of
+   * another drive, or the one a drive is mounted on: on Windows the volume's serial number,
+   * elsewhere the folder's inode. Null if there is no folder, or it cannot be told.
+   */
+  private static String identityOf(Path folder) {
+    try {
+      Object identity =
+          folder.getFileSystem().supportedFileAttributeViews().contains("unix")
+              ? Files.getAttribute(folder, "unix:ino")
+              : Files.getFileStore(folder).getAttribute("volume:vsn");
+      return String.valueOf(identity);
+    } catch (IOException | RuntimeException e) {
+      return null;
     }
   }
 
@@ -542,15 +573,39 @@ final class BookList {
   }
 
   /**
-   * A book that was missing is at another place now. A failed write is logged, as for {@link
-   * #update}.
+   * A book is at this place: one that was missing, or else one that the list did not have. That is
+   * on disk before the user is told, who has no other way to find a book lost from the list.
+   *
+   * @return what takes it back, if the book is not opened after all; a failed write is then logged
+   * @throws BookListException the file could not be written, and nothing is changed: already logged
    */
-  synchronized void moveTo(String id, Path bookFile) {
-    books.computeIfPresent(id, (_, b) -> b.at(placeOf(bookFile)));
-    if (isDefault(bookFile)) {
-      defaultBookOff = false;
+  synchronized Runnable putAt(String id, Path bookFile) {
+    Entry before = books.get(id);
+    boolean off = defaultBookOff;
+    if (before == null) {
+      add(id, null, bookFile, null);
+    } else {
+      books.put(id, before.at(placeOf(bookFile)));
+      if (isDefault(bookFile)) {
+        defaultBookOff = false;
+      }
     }
-    save();
+    Runnable undo =
+        () -> {
+          if (before == null) {
+            books.remove(id);
+          } else {
+            books.put(id, before);
+          }
+          defaultBookOff = off;
+        };
+    writeForSure(undo);
+    return () -> {
+      synchronized (this) {
+        undo.run();
+        save();
+      }
+    };
   }
 
   // ---- taking a book off, or deleting it --------------------------------------------------------
@@ -588,7 +643,7 @@ final class BookList {
     if (peopleOf(id).stream().anyMatch(p -> !p.equals(person) && !gone.contains(p))) {
       return false;
     }
-    deleting.put(id, new Noted(id, b.place()));
+    deleting.put(id, new Noted(id, b.place(), null));
     try {
       leave(b);
     } catch (BookListException e) {
@@ -1258,6 +1313,28 @@ final class BookList {
     } catch (BookListException e) {
       unsaved = true;
       failed(log, e);
+    }
+  }
+
+  /**
+   * {@link #write}, for a change that must not be lost in a power cut either.
+   *
+   * @param undo takes the change back if it may not be on disk for good
+   * @throws BookListException it may not be: already logged
+   */
+  private void writeForSure(Runnable undo) {
+    try {
+      write();
+      if (unsaved) {
+        throw new BookListException(BookListException.Reason.WRITE_FAILED, null);
+      }
+    } catch (BookListException e) {
+      undo.run();
+      if (unsaved) {
+        // The file may have the change already.
+        save();
+      }
+      throw failed(log, e);
     }
   }
 
