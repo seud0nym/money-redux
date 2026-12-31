@@ -137,15 +137,28 @@ final class RegisterHandler {
   record Cursors(String prev, String next) {}
 
   /**
-   * What a row's splits say about it: how many, whether one is investment cash, and of a single one
-   * more.
+   * What a row's splits say about it: how many, whether one is investment cash, of a single one
+   * more, and of several the first transfer.
    */
   private record SplitInfo(
       int count,
       boolean investmentCash,
       String categoryUid,
       List<String> path,
-      RegisterTransfer to) {}
+      RegisterTransfer to,
+      RegisterSplitTransfer firstTransfer) {
+
+    /** This, of several splits, with the first that is a transfer. */
+    SplitInfo with(String accountName, long amountCents) {
+      return new SplitInfo(
+          count,
+          investmentCash,
+          categoryUid,
+          path,
+          to,
+          new RegisterSplitTransfer(accountName, amountCents));
+    }
+  }
 
   @OpenApi(
       path = PATH,
@@ -232,6 +245,7 @@ final class RegisterHandler {
     Cursors cursors = cursors(txns, page.firstIndex(), page.totalRows());
     return new RegisterPage(
         account.get(ACCOUNT.UID),
+        account.get(ACCOUNT.KIND),
         account.get(ACCOUNT.CURRENCY_CODE),
         page.start(),
         page.totalRows(),
@@ -430,7 +444,7 @@ final class RegisterHandler {
         balance = Math.addExact(balance, amount);
       }
       SplitInfo s =
-          splits.getOrDefault(id, new SplitInfo(0, false, null, List.of(), cashLegs.get(id)));
+          splits.getOrDefault(id, new SplitInfo(0, false, null, List.of(), cashLegs.get(id), null));
       rows.add(
           new RegisterRow(
               r.get(TXN.UID),
@@ -450,6 +464,7 @@ final class RegisterHandler {
               s.categoryUid(),
               s.path(),
               s.to(),
+              s.firstTransfer(),
               "investment".equals(r.get(TXN.KIND)) || s.investmentCash()));
     }
     return rows;
@@ -532,8 +547,8 @@ final class RegisterHandler {
   /**
    * The splits of the given transactions, summarised: the count, and for a single split its
    * category and path, or the transaction and account on the other side of a transfer or cash leg.
-   * Counts come from SQL, so a transaction with many splits costs one row; detail is read only for
-   * the transactions with exactly one.
+   * Counts come from SQL, so a transaction with many splits costs one row; of those, only the lines
+   * that are transfers are read, for the first.
    */
   private static Map<Long, SplitInfo> splits(DSLContext dsl, List<Long> txnIds) {
     Map<Long, SplitInfo> out = new HashMap<>();
@@ -552,12 +567,10 @@ final class RegisterHandler {
                 singles.add(r.value1());
               } else {
                 out.put(
-                    r.value1(), new SplitInfo(r.value2(), r.value3() > 0, null, List.of(), null));
+                    r.value1(),
+                    new SplitInfo(r.value2(), r.value3() > 0, null, List.of(), null, null));
               }
             });
-    if (singles.isEmpty()) {
-      return out;
-    }
     TxnSplit s = TXN_SPLIT.as("s");
     Category c0 = CATEGORY.as("c0");
     Category c1 = CATEGORY.as("c1");
@@ -569,6 +582,7 @@ final class RegisterHandler {
     Account invAccount = ACCOUNT.as("inv_account");
     dsl.select(
             s.TXN_ID,
+            s.AMOUNT_CENTS,
             s.INVESTMENT_TXN_ID,
             c0.UID,
             c0.NAME,
@@ -597,7 +611,13 @@ final class RegisterHandler {
         .on(invTxn.ID.eq(s.INVESTMENT_TXN_ID))
         .leftJoin(invAccount)
         .on(invAccount.ID.eq(invTxn.ACCOUNT_ID))
-        .where(s.TXN_ID.in(singles))
+        .where(s.TXN_ID.in(txnIds))
+        .and(
+            s.TXN_ID
+                .in(singles)
+                .or(s.TRANSFER_SPLIT_ID.isNotNull())
+                .or(s.INVESTMENT_TXN_ID.isNotNull()))
+        .orderBy(s.TXN_ID, s.LINE_NO)
         .fetch()
         .forEach(
             r -> {
@@ -620,8 +640,13 @@ final class RegisterHandler {
                     new RegisterTransfer(
                         r.get(invAccount.UID), r.get(invAccount.NAME), r.get(invTxn.UID));
               }
-              boolean cash = r.get(s.INVESTMENT_TXN_ID) != null;
-              out.put(txnId, new SplitInfo(1, cash, categoryUid, path, to));
+              SplitInfo several = out.get(txnId);
+              if (several == null) {
+                boolean cash = r.get(s.INVESTMENT_TXN_ID) != null;
+                out.put(txnId, new SplitInfo(1, cash, categoryUid, path, to, null));
+              } else if (several.firstTransfer() == null && to != null) {
+                out.put(txnId, several.with(to.accountName(), r.get(s.AMOUNT_CENTS)));
+              }
             });
     return out;
   }

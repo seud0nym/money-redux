@@ -1,4 +1,4 @@
-import { typeByLetter, typeNames } from './entryTypes'
+import { directionOf, shownBalance, typeByLetter, typeNames } from './entryTypes'
 
 describe('typeByLetter', () => {
   const names = { out: 'Écrit', in: 'Entrée', transfer: 'Virement' }
@@ -17,4 +17,13 @@ describe('typeByLetter', () => {
 
 it('a loan has no types', () => {
   expect(typeNames('loan')).toBeUndefined()
+})
+
+it('an amount of nothing goes out', () => {
+  expect([-1, 0, 1].map(directionOf)).toEqual(['out', 'out', 'in'])
+})
+
+it('only what is owed on a loan is shown without a sign', () => {
+  expect([-500, 0, 500].map((cents) => shownBalance('loan', cents))).toEqual([500, 0, -500])
+  expect(shownBalance('liability', -500)).toBe(-500)
 })

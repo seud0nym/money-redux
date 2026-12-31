@@ -49,7 +49,8 @@ class RegisterApiTest {
     "CANARY_CHEQUE",
     "CANARY_SAVINGS",
     "CANARY_SHARES",
-    "CANARY_OTHER"
+    "CANARY_OTHER",
+    "CANARY_LOAN"
   };
 
   @TempDir Path tmp;
@@ -673,6 +674,44 @@ class RegisterApiTest {
     assertTrue(isNull(row, "categoryUid"));
     assertEquals(0, row.get("categoryPath").size());
     assertTrue(isNull(row, "transfer"));
+    assertEquals("CANARY_SAVINGS", row.get("splitTransfer").get("accountName").asText());
+    assertEquals(-3_000, row.get("splitTransfer").get("amountCents").asLong());
+  }
+
+  @Test
+  void theFirstTransferOfSeveralLinesIsNamedAndOnlyThen() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = account("CANARY_SAVINGS", "bank");
+    String l = account("CANARY_LOAN", "loan");
+    String t = txn(a, "2024-01-01", -400);
+    // Made out of their order: the first is by line, not by when it was made.
+    String toLoan = split(t, 2, -500, null);
+    String fromSavings = split(t, 1, 200, null);
+    split(t, 0, -100, null);
+    String savingsSide = txn(s, "2024-01-01", -200);
+    link(fromSavings, split(savingsSide, 0, -200, null));
+    link(toLoan, split(txn(l, "2024-01-01", 500), 0, 500, null));
+    String without = txn(a, "2024-01-02", -300);
+    split(without, 0, -100, null);
+    split(without, 1, -200, null);
+
+    JsonNode page = get(reg(a), 200);
+
+    JsonNode first = rowOf(page, t).get("splitTransfer");
+    assertEquals("CANARY_SAVINGS", first.get("accountName").asText());
+    assertEquals(200, first.get("amountCents").asLong());
+    assertEquals(3, rowOf(page, t).get("splitCount").asInt());
+    assertTrue(isNull(rowOf(page, without), "splitTransfer"));
+    // A single transfer is in "transfer", as before.
+    JsonNode single = rowOf(get(reg(s), 200), savingsSide);
+    assertTrue(isNull(single, "splitTransfer"));
+    assertEquals("CANARY_CHEQUE", single.get("transfer").get("accountName").asText());
+  }
+
+  @Test
+  void aPageSaysWhatKindOfAccountItIsOf() throws Exception {
+    assertEquals("bank", get(reg(account("CANARY_CHEQUE", "bank")), 200).get("kind").asText());
+    assertEquals("loan", get(reg(account("CANARY_LOAN", "loan")), 200).get("kind").asText());
   }
 
   @Test
@@ -800,6 +839,9 @@ class RegisterApiTest {
 
     assertEquals(2, rowOf(page, mixed).get("splitCount").asInt());
     assertTrue(rowOf(page, mixed).get("investment").asBoolean());
+    JsonNode cash = rowOf(page, mixed).get("splitTransfer");
+    assertEquals("CANARY_SHARES", cash.get("accountName").asText());
+    assertEquals(4_200, cash.get("amountCents").asLong());
     assertFalse(rowOf(page, ordinary).get("investment").asBoolean());
   }
 

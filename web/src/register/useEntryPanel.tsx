@@ -48,6 +48,7 @@ export interface EntryPanel {
  * @param startDate the date a new entry starts on until one is saved; today by default
  * @param newEntries whether a new transaction can be entered; if not, only the rows can be shown,
  *     edited and deleted
+ * @param namedAs the kind of account whose names the types have, if not the account's own
  * @param onTyped told, as a stable function, whether something not yet saved is typed
  * @param focus whether the new entry takes the focus when the page opens, if nothing has it
  * @param show the uid of a row to show first, if it is in the list once that is read
@@ -61,6 +62,7 @@ export function useEntryPanel(
     startDate,
     focus = false,
     newEntries = true,
+    namedAs,
     onTyped,
     show,
     onFind,
@@ -68,6 +70,7 @@ export function useEntryPanel(
     startDate?: string
     focus?: boolean
     newEntries?: boolean
+    namedAs?: string
     onTyped?: (typed: boolean) => void
     show?: string
     onFind?: () => void
@@ -100,7 +103,7 @@ export function useEntryPanel(
   // Whether the editor starts with its split editor open.
   const [startSplit, setStartSplit] = useState(false)
   const currency = account.data?.currency
-  const kind = account.data?.kind
+  const kind = account.data && (namedAs ?? account.data.kind)
   // The entry row waits for the account list too: a transfer's label and other currency come
   // from it, and an editor's draft is made once.
   // Loaded once is enough: a later refresh that fails keeps the list, and the row being typed.

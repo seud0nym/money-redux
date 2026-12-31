@@ -50,7 +50,13 @@ const accounts = [
   { uid: SAVINGS, name: 'Canary Savings', kind: 'bank', currency: 'USD', closed: false },
   { uid: BROKER, name: 'Canary Broker', kind: 'investment', currency: 'USD', closed: false },
   { uid: EURO, name: 'Canary Euro', kind: 'bank', currency: 'EUR', closed: false },
-].map((a) => ({ ...a, balanceCents: 0, clearedBalanceCents: 0, favourite: false }))
+].map((a) => ({
+  ...a,
+  balanceCents: 0,
+  availableCents: 0,
+  clearedBalanceCents: 0,
+  favourite: false,
+}))
 
 interface Row {
   uid: string

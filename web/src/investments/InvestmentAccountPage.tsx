@@ -90,7 +90,8 @@ function Valuations({ account }: { account: Account }) {
   const { uid = '', currency = '' } = account
   return (
     <>
-      <Ledger uid={uid} newEntries={false} />
+      {/* A valuation is a change in value, not a payment or a deposit. */}
+      <Ledger uid={uid} newEntries={false} namedAs="asset" />
       {!account.closed && units && (
         <ValuationForm account={{ uid, currency }} units={units} locale={locale} />
       )}

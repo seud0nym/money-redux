@@ -242,6 +242,7 @@ export function Ticking({
         <RegisterGrid
           key={uid}
           rows={rows}
+          kind={kind ?? ''}
           currency={ctx.currency}
           digits={digits}
           locale={ctx.locale}
