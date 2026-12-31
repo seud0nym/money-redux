@@ -14,7 +14,7 @@ Rules:
 | File | Contents | Known values |
 |---|---|---|
 | sample.mny | Fairly complete collection of budget accounts, and investments, with hand generated transactions (all made up). Covers bank, cash, credit card (paid in full and not), asset, liability, seven loans (annual, quarterly, four-monthly, monthly, twice-monthly, fortnightly and weekly payments), a mortgage with redraw, investment accounts with linked cash accounts, and 15 scheduled bills of every frequency | Current balances of all accounts, the value and holdings of the four investment accounts, and the scheduled bills: see the associated .csv files. `SyntheticSampleTest` asserts them |
-| passworded.mny | Copy of sample.mny but password protected | Password: money-redux. `SyntheticSampleTest` extracts it with `MONEY_PASSWORD` and expects the same values as sample.mny |
+| passworded.mny | Copy of sample.mny but password protected, made before the payment numbers below were typed | Password: money-redux. `SyntheticSampleTest` extracts it with `MONEY_PASSWORD` and expects the same values as sample.mny |
 
 ## CSV files
 
@@ -51,6 +51,15 @@ Two transactions in `Credit Card PIF AB` have had classifications applied:
   - 04/12/2026 Grill'd Chapel St
     - Test Classification: Top Level
     - Other: Class
+
+#### Payment numbers
+
+Typed in Money, all shown there as below. Money numbers the loan payments itself, from 1 in each loan.
+
+- `Bank`: `VOID` (the voided transaction) and `123456`
+- `Cheque with Overdraft`: `1` to `6`
+- `Credit Card Loyalty`: `X523417`
+- `Savings`: `2A6`
 
 #### Payees 
 

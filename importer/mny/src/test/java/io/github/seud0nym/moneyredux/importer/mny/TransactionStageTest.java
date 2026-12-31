@@ -141,6 +141,7 @@ class TransactionStageTest {
             "entity=TXN adjustment=VOID_KEPT count=47",
             "entity=TXN adjustment=PAYEE_DANGLING count=235",
             "entity=TXN adjustment=CATEGORY_DANGLING count=1",
+            "entity=TXN adjustment=TXN_NUMBER_FORM_UNKNOWN count=2110",
             "entity=TXN adjustment=CLEARED_STATE_UNKNOWN count=1",
             "entity=TXN adjustment=TRANSFER_CONFLICT count=3",
             "entity=TXN adjustment=TRANSFER_TO_SPLIT_LINKED count=1",
