@@ -15,6 +15,11 @@ public final class StandaloneException extends RuntimeException implements Failu
     LOCK_FAILED,
     /** Another instance holds the lock but did not answer in time. */
     INSTANCE_UNREACHABLE,
+    /**
+     * A second launch named a book file, and the running instance is showing another book, so no
+     * window was opened on it.
+     */
+    OTHER_BOOK,
     /** A second launch could not open its window on the running instance. */
     WINDOW_FAILED,
     /** The server could not start. */
