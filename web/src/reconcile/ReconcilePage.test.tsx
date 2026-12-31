@@ -435,6 +435,40 @@ describe('ticking off', () => {
     ])
   })
 
+  // Issue 629: the register's columns, with the box in place of C.
+  it.each([
+    ['bank', ['Number', 'Date', 'Payee', 'Payment', 'Deposit', 'Balance']],
+    ['credit_card', ['Number', 'Date', 'Payee', 'Charge', 'Credit', 'Balance']],
+    ['loan', ['Date', 'Payment number', 'Payee', 'Payment', 'Principal', 'Balance']],
+  ])('lists a %s account’s transactions as its page does', async (of, names) => {
+    kind = of
+    const user = userEvent.setup()
+    show()
+    const grid = await toTicks(user)
+    expect(
+      within(grid)
+        .getAllByRole('columnheader')
+        .map((h) => h.getAttribute('aria-label')),
+    ).toEqual(['Cleared', ...names])
+    expect(within(grid).getAllByRole('checkbox')).toHaveLength(TXNS.length)
+  })
+
+  it('names a transfer without a payee, on its box too', async () => {
+    override = (c) => {
+      if (c.method !== 'GET' || c.path !== '/api/statements/{uid}') return undefined
+      const read = detail(statements[0])
+      const [first] = read.transactions
+      const transfer = { accountUid: 'a-2', accountName: 'Canary Saver', txnUid: 't-x' }
+      Object.assign(first.transaction, { payeeName: null, transfer })
+      return { data: read }
+    }
+    const user = userEvent.setup()
+    show()
+    const grid = await toTicks(user)
+    expect(within(grid).getByText('Transfer to Canary Saver')).toBeInTheDocument()
+    expect(box('Transfer to Canary Saver')).not.toBeChecked()
+  })
+
   it('ticks the selected row with Space, without opening it', async () => {
     const user = userEvent.setup()
     show()

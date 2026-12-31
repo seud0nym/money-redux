@@ -4,7 +4,7 @@ import type { MinorUnits } from '../lib/currency'
 import { newUid } from '../lib/uid'
 import { classifiedFrom, hasValues, overlaid, toAssigned, withValue } from './classified'
 import type { Classified, ClassValue } from './classified'
-import { typeNames } from './entryTypes'
+import { directionOf, typeNames } from './entryTypes'
 import type { EntryType } from './entryTypes'
 import type { CategoryKind, PayeeLast, Save, TxnDetail, TxnInput } from './useEntry'
 import type { RegisterRow } from './useRegister'
@@ -364,8 +364,9 @@ export function asTransfer<T extends Entered>(d: T, ctx: RegisterContext): T {
  * a new transaction).
  */
 function enteredFrom(t: TxnDetail, ctx: RegisterContext, copy: boolean): Entered {
-  const incoming = t.amountCents > 0
-  const type = typeNames(ctx.kind) && (incoming ? 'in' : 'out')
+  const direction = directionOf(t.amountCents)
+  const incoming = direction === 'in'
+  const type = typeNames(ctx.kind) && direction
   const lines = linesOf(t, ctx, copy, (cents) => signed(cents, { type, incoming }))
   const amount = formatAmountInput(
     signed(t.amountCents, { type, incoming }),

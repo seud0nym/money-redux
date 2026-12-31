@@ -1,6 +1,7 @@
 import { Alert, Button, Stack, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
+import { rowName } from '../register/rowName'
 import type { RegisterRow } from '../register/useRegister'
 import classes from './Reconcile.module.css'
 import type { StatementAutoBalance } from './statement'
@@ -36,7 +37,7 @@ export function AutoBalanceResult({
       .map((r) =>
         t('reconcile.auto.transaction', {
           date: date(r.postedOn ?? ''),
-          payee: r.payeeName ?? '',
+          payee: rowName(t, r),
           amount: money(r.amountCents),
         }),
       )

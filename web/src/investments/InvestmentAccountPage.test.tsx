@@ -494,8 +494,8 @@ describe('an address that names a transaction', () => {
     txnDetails = { 'l-1': { accountUid: 'i-1', postedOn: '2026-02-01', kind: 'standard' } }
     ledgers = {
       'i-1': [
-        ledgerRow('l-1', { postedOn: '2026-02-01', memo: 'Canary own' }),
-        ledgerRow('l-2', { memo: 'Canary later' }),
+        ledgerRow('l-1', { postedOn: '2026-02-01', payeeName: 'Canary own' }),
+        ledgerRow('l-2', { payeeName: 'Canary later' }),
       ],
     }
     renderAt('/accounts/i-1?txn=l-1')
@@ -551,7 +551,7 @@ describe('cash transactions', () => {
   })
 
   it('reaches cash left in the account itself, without a form to add to it', async () => {
-    ledgers = { 'i-1': [ledgerRow('o-1', { memo: 'CANARY_OLD' }), ledgerRow('o-2')] }
+    ledgers = { 'i-1': [ledgerRow('o-1', { payeeName: 'CANARY_OLD' }), ledgerRow('o-2')] }
     renderAt('/accounts/i-1/cash')
     await userEvent.click(
       within(await chooser()).getByRole('link', { name: 'Cash in this account' }),
@@ -761,6 +761,10 @@ describe('an account kept by valuation', () => {
     renderAt('/accounts/i-1')
     const rows = within(await ledger()).getAllByRole('row')
     expect(cellsOf(rows[1])).toContain('Valuation')
+    // A change in value is not a payment or a deposit.
+    expect(cellsOf(rows[0], 'columnheader')).toEqual(
+      expect.arrayContaining(['Decrease', 'Increase']),
+    )
     expect(await screen.findByRole('button', { name: 'Record valuation' })).toBeInTheDocument()
     expect(entryForm()).not.toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Views' })).not.toBeInTheDocument()

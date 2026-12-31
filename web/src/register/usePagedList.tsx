@@ -106,6 +106,8 @@ export function usePagedList<Row extends { uid?: string; postedOn?: string }>(
     rows,
     /** The account's currency; undefined until there is a list to show. */
     currency: pages && !unread ? (pages[0]?.currency ?? '') : undefined,
+    /** The kind of account, if the list gives it. */
+    kind: pages?.[0]?.kind,
     /** Changes with every read shown: a new one lands afresh. */
     shownKey,
     grid: {

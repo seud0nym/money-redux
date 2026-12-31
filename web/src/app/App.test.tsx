@@ -39,6 +39,7 @@ vi.mock('../api/client', () => ({
           kind: 'bank',
           currency: 'USD',
           balanceCents: 0,
+          availableCents: 0,
           clearedBalanceCents: 0,
           reconciledBalanceCents: 0,
           closed: false,

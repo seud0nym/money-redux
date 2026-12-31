@@ -181,6 +181,20 @@ export function ListGrid<Row extends ListRow>({
     }
   }, [count, landing, virtualizer, startAt, activeId, activeIndex])
 
+  // Rows of another height, as when the window narrows or a phone is turned: the virtualizer keeps
+  // the first row in view where it is, and an active row further down is kept in view too.
+  const laidOut = useRef(rowHeight)
+  useLayoutEffect(() => {
+    const before = laidOut.current
+    laidOut.current = rowHeight
+    if (before === rowHeight || activeIndex < 0) return
+    const first = Math.floor((virtualizer.scrollOffset ?? 0) / rowHeight)
+    const held = ((scrollRef.current?.clientHeight ?? 0) - HEADER_HEIGHT) / before
+    if (activeIndex >= first && activeIndex <= first + held) {
+      virtualizer.scrollToIndex(activeIndex, { align: 'auto' })
+    }
+  }, [rowHeight, activeIndex, virtualizer])
+
   const gone = useRef(goTo)
   useEffect(() => {
     if (goTo === gone.current) return
@@ -377,6 +391,7 @@ export function ListGrid<Row extends ListRow>({
           <div
             key={h.id}
             role="columnheader"
+            data-column={h.column.id}
             aria-label={columnLabel(h.column.id)}
             className={numeric.has(h.column.id) ? classes.numeric : undefined}
           >
@@ -421,6 +436,7 @@ export function ListGrid<Row extends ListRow>({
                   <div
                     key={cell.id}
                     role="gridcell"
+                    data-column={cell.column.id}
                     className={classes.tickCell}
                     onClick={(e) => {
                       e.stopPropagation()
@@ -444,6 +460,7 @@ export function ListGrid<Row extends ListRow>({
                   <div
                     key={cell.id}
                     role="gridcell"
+                    data-column={cell.column.id}
                     className={numeric.has(cell.column.id) ? classes.numeric : undefined}
                   >
                     <table.FlexRender cell={cell} />
