@@ -260,14 +260,39 @@ describe('the window WebSocket', () => {
       'investments',
       'portfolio',
     ]
-    const keys = [...refreshed, 'schedule', 'securities']
+    const keys = [...refreshed, 'securities']
     for (const key of keys) client.setQueryData([key], [])
+    for (const uid of ['CANARY-uid', 'CANARY-other']) client.setQueryData(['schedule', uid], {})
     const message = { type: 'change', entity: 'schedule', uid: 'CANARY-uid', action: 'updated' }
 
     act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify(message) }))
 
-    // Not the schedule itself: an editor open on it keeps what the user typed.
     expect(keys.filter((k) => client.getQueryState([k])?.isInvalidated)).toEqual(refreshed)
+    expect(client.getQueryState(['schedule', 'CANARY-uid'])?.isInvalidated).toBe(true)
+    expect(client.getQueryState(['schedule', 'CANARY-other'])?.isInvalidated).toBe(false)
+  })
+
+  it('ignores a change to an entity it does not know', () => {
+    const client = createQueryClient()
+    render(
+      <I18nextProvider i18n={createI18n('en')}>
+        <QueryClientProvider client={client}>
+          <Probe />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    )
+    client.setQueryData(['bills'], [])
+    client.setQueryData(['schedule', 'CANARY-uid'], {})
+    const message = { type: 'change', entity: 'CANARY-later', uid: 'CANARY-uid', action: 'updated' }
+
+    act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify(message) }))
+
+    expect(
+      client
+        .getQueryCache()
+        .findAll()
+        .map((q) => q.state.isInvalidated),
+    ).toEqual([false, false])
   })
 
   it('stops reconnecting when the window goes away', async () => {

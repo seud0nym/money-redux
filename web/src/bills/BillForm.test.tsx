@@ -417,6 +417,29 @@ describe('bill editor', () => {
     expect(await screen.findByDisplayValue('canary newer')).toBeInTheDocument()
   })
 
+  it('keeps what is typed when the schedule is read again, and saves at the version first read', async () => {
+    put.mockResolvedValue({ data: undefined, error: { code: 'STALE', params: {} } })
+    const client = createQueryClient()
+    wrap(
+      <Routes>
+        <Route path="/bills/:uid/edit" element={<BillScreen />} />
+      </Routes>,
+      '/bills/s-1/edit',
+      client,
+    )
+    const memo = await screen.findByLabelText('Memo')
+    await userEvent.type(memo, 'canary typed')
+    detail = { ...detail, version: 8, memo: 'canary elsewhere' }
+
+    // As a change message from another window does.
+    await act(() => client.invalidateQueries({ queryKey: ['schedule', 's-1'] }))
+
+    expect(memo).toHaveValue('canary typed')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere')
+    expect(put.mock.calls[0][1].params.query.version).toBe(7)
+  })
+
   it('ends a bill after confirming', async () => {
     post.mockResolvedValue({ data: detail, error: undefined })
     screenAt('/bills/s-1/edit')
