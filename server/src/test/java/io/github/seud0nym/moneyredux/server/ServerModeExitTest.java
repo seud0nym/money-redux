@@ -330,4 +330,19 @@ class ServerModeExitTest {
     assertFalse(output().contains("CANARY_ELSEWHERE"), "no path is logged");
     assertEquals(before, java.nio.file.Files.readString(list));
   }
+
+  @Test
+  void aMachineKeyFileAtTheLockFilesPathIsRefusedAndKept() throws Exception {
+    Path keyFile = dataDir().resolve("money-redux.lock");
+    java.nio.file.Files.createDirectories(dataDir());
+    java.nio.file.Files.writeString(keyFile, "not a key, never read\n");
+    appArgs.add("--book-key-file=" + keyFile);
+    launch();
+
+    assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+    reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+    assertEquals(2, child.exitValue(), this::output);
+    assertTrue(output().contains("BOOK_KEY_FILE_IN_DATA_DIR"), this::output);
+    assertEquals("not a key, never read\n", java.nio.file.Files.readString(keyFile));
+  }
 }

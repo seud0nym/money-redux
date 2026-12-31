@@ -155,15 +155,19 @@ final class MachineKeyFile {
   }
 
   /**
-   * The data folder, each book's folder and the import temp folder that every start empties: each
-   * as given, once normalised, and, where it exists, with links followed. Links are followed on the
-   * path as given, before any "..", as opening it does: normalising first could name another
-   * folder. When a book file itself is a link, the folder of the real book too.
+   * The data folder, each book's folder, the folder for further books and the import temp folder
+   * that every start empties: each as given, once normalised, and, where it exists, with links
+   * followed. Links are followed on the path as given, before any "..", as opening it does:
+   * normalising first could name another folder. When a book file itself is a link, the folder of
+   * the real book too.
    */
   private static List<Path> protectedFolders(Config config, List<Path> books) {
     List<Path> folders = new ArrayList<>();
     Path data = config.dataDir().toAbsolutePath();
-    List<Path> given = new ArrayList<>(List.of(data, data.resolve(ImportStarter.TEMP_DIR)));
+    // The folder for further books too: a start whose list was lost takes in what is there.
+    List<Path> given =
+        new ArrayList<>(
+            List.of(data, data.resolve(ImportStarter.TEMP_DIR), data.resolve(BookList.FOLDER)));
     for (Path file : Stream.concat(Stream.of(config.bookFile()), books.stream()).toList()) {
       Path book = file.toAbsolutePath();
       addReal(folders, book, true);

@@ -125,6 +125,15 @@ class MachineKeyFileTest {
     assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, refused(f).reason());
   }
 
+  @Test
+  void aFileWhereTheLinkOfTheFolderForBooksLeadsIsRefusedWithNoBookListed() throws Exception {
+    // A start whose list was lost takes in the books there, after this check.
+    Path elsewhere = Files.createDirectories(root.resolve("books-elsewhere"));
+    Files.createSymbolicLink(data.resolve(BookList.FOLDER), elsewhere);
+    Path f = keyFile(Files.createDirectories(elsewhere.resolve("one")), "rw-------");
+    assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, refused(f).reason());
+  }
+
   private ConfigException.Reason refusedBeside(Path keyFile, Path... books) {
     ConfigException e =
         assertThrows(
