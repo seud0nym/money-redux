@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
@@ -380,6 +381,10 @@ public final class ImportService implements AutoCloseable {
     }
     for (Path p : entries) {
       try {
+        // The importer's copy of the Money file is read-only, and Windows will not delete that.
+        if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+          p.toFile().setWritable(true);
+        }
         Files.deleteIfExists(p);
       } catch (IOException | RuntimeException e) {
         log.event(Code.IMPORT_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();

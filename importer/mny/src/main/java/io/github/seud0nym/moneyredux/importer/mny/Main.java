@@ -23,9 +23,9 @@ import java.util.Set;
  * Command line entry point.
  *
  * <pre>
- * java -jar importer-mny.jar raw     --money &lt;file&gt; --out &lt;dir&gt; [--logs &lt;dir&gt;]
+ * java -jar importer-mny.jar raw     --money &lt;file&gt; --out &lt;dir&gt; [--work &lt;dir&gt;] [--logs &lt;dir&gt;]
  * java -jar importer-mny.jar stage   --out &lt;dir&gt; [--raw &lt;file&gt;] [--private &lt;dir&gt; | --no-report] [--logs &lt;dir&gt;]
- * java -jar importer-mny.jar extract --money &lt;file&gt; --out &lt;dir&gt; [--private &lt;dir&gt; | --no-report] [--logs &lt;dir&gt;]
+ * java -jar importer-mny.jar extract --money &lt;file&gt; --out &lt;dir&gt; [--work &lt;dir&gt;] [--private &lt;dir&gt; | --no-report] [--logs &lt;dir&gt;]
  * java -jar importer-mny.jar columns --raw &lt;raw.sqlite&gt; --tables CT,PGM,AWD [--logs &lt;dir&gt;]
  * </pre>
  *
@@ -33,7 +33,8 @@ import java.util.Set;
  * {@code <out>/staging.sqlite} plus {@code <private>/report.txt}; {@code extract} does both.
  * Defaults: {@code --logs logs}, {@code --private private}, relative to the working directory (both
  * git-ignored at the repo root). With {@code --no-report} the private directory is not used at all:
- * no report is written and no check input is read.
+ * no report is written and no check input is read. The working copy of the Money file is made in
+ * the system temp folder, or with {@code --work} in that folder, which must exist.
  *
  * <p>Run from the command line, the files are plain. The server passes a key in-process ({@link
  * #run(String[], Map, PrintStream, byte[])}) and gets them encrypted; there is no option for a key,
@@ -67,11 +68,18 @@ public final class Main {
 
   private static final Map<Command, Set<String>> OPTIONS =
       Map.of(
-          Command.RAW, Set.of("--money", "--out", "--logs"),
+          Command.RAW, Set.of("--money", "--out", "--work", "--logs"),
           Command.STAGE,
               Set.of("--raw", "--out", "--private", NO_REPORT, FULL_ACCOUNT_NUMBERS, "--logs"),
           Command.EXTRACT,
-              Set.of("--money", "--out", "--private", NO_REPORT, FULL_ACCOUNT_NUMBERS, "--logs"),
+              Set.of(
+                  "--money",
+                  "--out",
+                  "--work",
+                  "--private",
+                  NO_REPORT,
+                  FULL_ACCOUNT_NUMBERS,
+                  "--logs"),
           Command.COLUMNS, Set.of("--raw", "--tables", "--logs"));
   private static final Map<Command, Set<String>> REQUIRED =
       Map.of(
@@ -202,9 +210,13 @@ public final class Main {
       if (!Files.isDirectory(outDir)) {
         throw StepFailure.of(Step.ARGS, Reason.OUT_DIR_NOT_A_DIRECTORY);
       }
+      Path workParent = opts.containsKey("--work") ? Path.of(opts.get("--work")) : null;
+      if (workParent != null && !Files.isDirectory(workParent)) {
+        throw StepFailure.of(Step.ARGS, Reason.WORK_DIR_NOT_A_DIRECTORY);
+      }
       exit = EXIT_PASS;
       if (command == Command.RAW || command == Command.EXTRACT) {
-        exit = raw(Path.of(opts.get("--money")), outDir, password, files, log, faults);
+        exit = raw(Path.of(opts.get("--money")), outDir, workParent, password, files, log, faults);
       }
       if (exit == EXIT_PASS && (command == Command.STAGE || command == Command.EXTRACT)) {
         Path rawFile =
@@ -229,8 +241,14 @@ public final class Main {
   }
 
   private static int raw(
-      Path money, Path outDir, String password, SqliteFiles files, Log log, Faults faults) {
-    try (MoneySource source = MoneySource.open(money, password, log, faults)) {
+      Path money,
+      Path outDir,
+      Path workParent,
+      String password,
+      SqliteFiles files,
+      Log log,
+      Faults faults) {
+    try (MoneySource source = MoneySource.open(money, password, workParent, log, faults)) {
       RawArchiver.SourceFacts facts =
           new RawArchiver.SourceFacts(
               source.sizeBytes(), source.mtime(), Instant.now(), source.identity());

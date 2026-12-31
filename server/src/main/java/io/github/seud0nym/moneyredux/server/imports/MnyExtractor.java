@@ -16,7 +16,8 @@ import java.util.function.Supplier;
 
 /**
  * The real extract step: the importer's {@code extract} command, run in this process. The importer
- * copies the Money file and opens the copy read-only; the file given is never written. Its typed
+ * copies the Money file and opens the copy read-only; the file given is never written. The copy is
+ * made in the run's folder, so the start-up sweep removes one a killed process left. Its typed
  * events go to its own log files in {@code logDir}, not to the console.
  *
  * <p>Whatever the book's state, the raw archive and staging are encrypted with a random key made
@@ -67,9 +68,8 @@ public final class MnyExtractor implements Extractor {
     }
   }
 
-  private Path extract(
-      Path money, String password, boolean fullAccountNumbers, Path workDir, byte[] key) {
-    Path out = workDir.resolve("out");
+  /** The importer's command line for one run. */
+  List<String> arguments(Path money, boolean fullAccountNumbers, Path workDir) {
     List<String> args =
         new ArrayList<>(
             List.of(
@@ -77,13 +77,22 @@ public final class MnyExtractor implements Extractor {
                 "--money",
                 money.toString(),
                 "--out",
-                out.toString(),
+                workDir.resolve("out").toString(),
+                "--work",
+                workDir.toString(),
                 "--logs",
                 logDir.toString(),
                 "--no-report"));
     if (fullAccountNumbers) {
       args.add(Main.FULL_ACCOUNT_NUMBERS);
     }
+    return args;
+  }
+
+  private Path extract(
+      Path money, String password, boolean fullAccountNumbers, Path workDir, byte[] key) {
+    Path out = workDir.resolve("out");
+    List<String> args = arguments(money, fullAccountNumbers, workDir);
     int exit;
     try {
       Files.createDirectories(out);
