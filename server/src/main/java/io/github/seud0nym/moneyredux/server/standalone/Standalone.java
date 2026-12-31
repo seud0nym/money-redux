@@ -18,6 +18,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -34,10 +35,11 @@ import java.util.regex.Pattern;
  * Standalone lifecycle (docs/architecture.md, Standalone window and lifetime). A launch either
  * starts the server (takes the lock file, binds loopback on the configured port, publishes the lock
  * file, opens a window) or, when another instance holds the lock, brings that instance's open
- * window forward, or asks it for a launch code and opens a window on it. A started server shuts
- * itself down when no window has been connected for the grace period: it stops the HTTP server,
- * closes the registered resources (a book checkpoints its WAL on close), releases the lock file,
- * then calls {@code exit}.
+ * window forward, or asks it for a launch code and opens a window on it; a launch that names a book
+ * file is refused if that window would show another book. A started server shuts itself down when
+ * no window has been connected for the grace period: it stops the HTTP server, closes the
+ * registered resources (a book checkpoints its WAL on close), releases the lock file, then calls
+ * {@code exit}.
  */
 public final class Standalone {
 
@@ -214,6 +216,9 @@ public final class Standalone {
   private static final Pattern CONNECTED = Pattern.compile("\"connected\"\\s*:\\s*(\\d{1,9})\\b");
   private static final Pattern EXPECTED = Pattern.compile("\"expected\"\\s*:\\s*true\\b");
 
+  private static final Pattern OTHER_BOOK =
+      Pattern.compile("\"otherBook\"\\s*:\\s*(true|false)\\b");
+
   private Standalone() {}
 
   /**
@@ -262,6 +267,18 @@ public final class Standalone {
       // to answer or to let go.
       Optional<InstanceLock.Instance> running = InstanceLock.read(config.dataDir());
       boolean opening = false;
+      // Before any window is brought forward or opened: whoever named a book must not be left
+      // editing another one (issue #163).
+      if (running.isPresent() && config.bookFileConfigured()) {
+        Optional<Boolean> other = requestOtherBook(config.host(), running.get(), config.bookFile());
+        if (other.orElse(false)) {
+          throw fail(log, StandaloneException.Reason.OTHER_BOOK, null);
+        }
+        if (other.isEmpty()) {
+          // Not answering: wait and ask again, as for a launch code.
+          running = Optional.empty();
+        }
+      }
       if (running.isPresent() && !config.newWindow() && opener.canBringForward()) {
         OpenWindows windows = requestOpenWindows(config.host(), running.get());
         if (windows.connected() > 0 && bringForward(log, opener)) {
@@ -396,7 +413,8 @@ public final class Standalone {
             },
             // A launch in the shutdown grace finds the book as the last window left it (D18.4).
             () -> windows.open() == 0 && books.isUnlockedEncrypted(),
-            windows::openWindows);
+            windows::openWindows,
+            books::isShowingOtherThan);
     books.askWith(opener.fileDialog());
     try {
       Javalin app =
@@ -494,6 +512,20 @@ public final class Standalone {
         .map(m -> m.group(1));
   }
 
+  /** Whether a window there would show another book; empty if the instance does not say. */
+  private static Optional<Boolean> requestOtherBook(
+      String host, InstanceLock.Instance instance, Path bookFile) {
+    return request(
+            host,
+            instance,
+            "POST",
+            Guard.BOOK_CHECK_PATH,
+            HttpRequest.BodyPublishers.ofString(bookFile.toAbsolutePath().toString()))
+        .map(OTHER_BOOK::matcher)
+        .filter(Matcher::find)
+        .map(m -> Boolean.parseBoolean(m.group(1)));
+  }
+
   /** The running instance's windows; none if it does not say, as an older build does not. */
   private static OpenWindows requestOpenWindows(String host, InstanceLock.Instance instance) {
     Optional<String> body = request(host, instance, "GET", Guard.WINDOWS_PATH);
@@ -509,6 +541,15 @@ public final class Standalone {
   /** The body of the running instance's 200 answer; empty for any other, or none. */
   private static Optional<String> request(
       String host, InstanceLock.Instance instance, String method, String path) {
+    return request(host, instance, method, path, HttpRequest.BodyPublishers.noBody());
+  }
+
+  private static Optional<String> request(
+      String host,
+      InstanceLock.Instance instance,
+      String method,
+      String path,
+      HttpRequest.BodyPublisher body) {
     HttpClient http =
         HttpClient.newBuilder()
             .proxy(HttpClient.Builder.NO_PROXY)
@@ -518,7 +559,7 @@ public final class Standalone {
         HttpRequest.newBuilder(URI.create(baseUrl(host, instance.port()) + path))
             .timeout(REQUEST_TIMEOUT)
             .header("Cookie", Guard.cookieName(instance.port()) + "=" + instance.token())
-            .method(method, HttpRequest.BodyPublishers.noBody())
+            .method(method, body)
             .build();
     try {
       HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());

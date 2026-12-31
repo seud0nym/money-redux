@@ -838,6 +838,25 @@ class SeveralBooksApiTest {
   }
 
   @Test
+  void aLaunchNamingABookIsComparedWithTheOneOpenNow() throws Exception {
+    mode = Mode.STANDALONE;
+    twoPlainBooks(localUsed(ID_A));
+    serve();
+    assertFalse(books.isShowingOtherThan(fileA()));
+    assertTrue(books.isShowingOtherThan(inBooks(ID_B)));
+
+    ok(post("/api/books/" + ID_B + "/open", null, null));
+
+    assertTrue(books.isShowingOtherThan(fileA()));
+    assertFalse(books.isShowingOtherThan(inBooks(ID_B)));
+
+    ok(post("/api/books/" + ID_B + "/close", null, null));
+
+    assertFalse(books.isShowingOtherThan(fileA()));
+    assertFalse(books.isShowingOtherThan(inBooks(ID_B)));
+  }
+
+  @Test
   void openingOrClosingAnUnknownBookIsNotFoundAndChangesNothing() throws Exception {
     mode = Mode.STANDALONE;
     twoPlainBooks(localUsed(ID_A));

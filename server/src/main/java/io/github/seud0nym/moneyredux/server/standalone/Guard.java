@@ -9,8 +9,10 @@ import io.javalin.http.Context;
 import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -23,6 +25,7 @@ import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -50,7 +53,9 @@ import java.util.function.Supplier;
  * asked for no password; a bad, used or expired code gives 403 {@code LAUNCH_CODE_INVALID}. The
  * token itself never appears in a URL. {@code POST /api/launch-codes} (token required) returns
  * {@code {"code": "..."}}: how a second launch, which reads the token from the lock file, opens a
- * window here. {@code GET /api/windows} (token required) tells it first whether one is open.
+ * window here. {@code GET /api/windows} (token required) tells it first whether one is open, and
+ * {@code POST /api/book-check} (token required), sent by a launch that names a book file, whether
+ * such a window would show another book.
  */
 public final class Guard {
 
@@ -58,6 +63,7 @@ public final class Guard {
   public static final String LAUNCH_PATH = "/launch";
   public static final String LAUNCH_CODES_PATH = "/api/launch-codes";
   public static final String WINDOWS_PATH = "/api/windows";
+  public static final String BOOK_CHECK_PATH = "/api/book-check";
 
   /** Where a launch that found the book still unlocked lands; the web app reads the parameter. */
   public static final String STILL_UNLOCKED_TARGET = "/?stillUnlocked=1";
@@ -77,6 +83,7 @@ public final class Guard {
   private final BooleanSupplier stillUnlocked;
   private final Supplier<OpenWindows> windows;
   private final Clock clock;
+  private final Predicate<Path> otherBook;
   private final Map<String, Code> codes = new HashMap<>();
 
   /** A pending launch code: until when it can be spent, and where it then leads. */
@@ -87,12 +94,14 @@ public final class Guard {
       Runnable onLaunchCode,
       BooleanSupplier stillUnlocked,
       Supplier<OpenWindows> windows,
+      Predicate<Path> otherBook,
       Clock clock) {
     this.token = token;
     this.tokenBytes = token.getBytes(StandardCharsets.US_ASCII);
     this.onLaunchCode = onLaunchCode;
     this.stillUnlocked = stillUnlocked;
     this.windows = windows;
+    this.otherBook = otherBook;
     this.clock = clock;
   }
 
@@ -103,7 +112,7 @@ public final class Guard {
    *     expectWindow}); it may throw an {@link ApiException} to refuse
    */
   public static Guard create(Runnable onLaunchCode) {
-    return create(onLaunchCode, () -> false, () -> OpenWindows.NONE);
+    return create(onLaunchCode, () -> false, () -> OpenWindows.NONE, _ -> false);
   }
 
   /**
@@ -112,10 +121,15 @@ public final class Guard {
    * @param stillUnlocked asked as each launch code is issued: whether its window will find an
    *     encrypted book unlocked that no window is showing
    * @param windows the windows open now
+   * @param otherBook whether a window would show a book other than the one in this file
    */
   public static Guard create(
-      Runnable onLaunchCode, BooleanSupplier stillUnlocked, Supplier<OpenWindows> windows) {
-    return new Guard(randomSecret(), onLaunchCode, stillUnlocked, windows, Clock.systemUTC());
+      Runnable onLaunchCode,
+      BooleanSupplier stillUnlocked,
+      Supplier<OpenWindows> windows,
+      Predicate<Path> otherBook) {
+    return new Guard(
+        randomSecret(), onLaunchCode, stillUnlocked, windows, otherBook, Clock.systemUTC());
   }
 
   /** The per-launch token. */
@@ -168,6 +182,7 @@ public final class Guard {
     cfg.routes.get(LAUNCH_PATH, this::launch);
     cfg.routes.post(LAUNCH_CODES_PATH, this::issueLaunchCode);
     cfg.routes.get(WINDOWS_PATH, this::openWindows);
+    cfg.routes.post(BOOK_CHECK_PATH, this::checkBook);
   }
 
   private void check(Context ctx, boolean upgrade) {
@@ -275,6 +290,36 @@ public final class Guard {
   private void openWindows(Context ctx) {
     ctx.header("Cache-Control", "no-store");
     ctx.json(windows.get());
+  }
+
+  @OpenApi(
+      path = BOOK_CHECK_PATH,
+      methods = HttpMethod.POST,
+      operationId = "checkLaunchBook",
+      summary = "Standalone: whether a window would show a book other than a launch's book file",
+      tags = {"System"},
+      requestBody =
+          @OpenApiRequestBody(
+              description = "The absolute path of the book file",
+              content = {@OpenApiContent(from = String.class, mimeType = "text/plain")}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookCheck.class)}),
+        @OpenApiResponse(
+            status = "401",
+            description = "UNAUTHORIZED: no token cookie",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            description = "HOST_NOT_ALLOWED or ORIGIN_NOT_ALLOWED",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void checkBook(Context ctx) {
+    ctx.header("Cache-Control", "no-store");
+    // An unreadable path is this app's own second launch gone wrong: it fails as a 500, with no
+    // value echoed, and the launch gives up.
+    ctx.json(new BookCheck(otherBook.test(Path.of(ctx.body()))));
   }
 
   private static String randomSecret() {

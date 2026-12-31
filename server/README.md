@@ -541,6 +541,12 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   life), binds the configured loopback host on a random free port, writes `port`, `pid` and the per-launch `token`
   into the lock file (owner-only), and opens a window on `/launch?code=<one-time code>`. The browser gets the
   `file:` URL of an owner-only page that redirects there, so the code never appears on a command line.
+- **Another book.** A second launch that names a book file (`--book-file`, its variable or property) first asks the
+  running server whether a window would show another book (`POST /api/book-check`, token cookie, with the file's
+  absolute path, which is never logged). If so it opens and brings forward nothing, and stops with `standalone.failed`
+  (`OTHER_BOOK`, exit code 1). What counts is the book open now, which may not be the one the server was started with.
+  With no book open the window shows the list, so the launch goes on. A launch that names no book is never refused. The
+  installed Windows app has no console, so there the refusal shows only in the log.
 - **Second launch.** When the lock is held, the launch reads the lock file. On Windows it first tries to bring the open
   window forward (One window, below). Otherwise it asks the running server for a launch code
   (`POST /api/launch-codes` with the token cookie), opens a window on it and exits. A lock file whose process died

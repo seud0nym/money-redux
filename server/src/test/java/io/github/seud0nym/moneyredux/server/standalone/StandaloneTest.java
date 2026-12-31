@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server.standalone;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -724,6 +725,80 @@ class StandaloneTest {
     assertEquals(s.port(), portOf(second.urls.get(0)));
     assertEquals(s.port(), InstanceLock.read(dataDir).orElseThrow().port(), "no other server");
     assertTrue(second.exits.isEmpty());
+  }
+
+  /** The config of a launch that names {@code bookFile} as its book. */
+  private Config naming(Path bookFile) throws IOException {
+    Config c = config();
+    return new Config(
+        c.mode(),
+        c.host(),
+        c.port(),
+        c.dataDir(),
+        c.dataDirConfigured(),
+        c.logDir(),
+        bookFile,
+        true,
+        c.shutdownGrace(),
+        c.access(),
+        c.openWindow(),
+        c.allowSharedDataDir(),
+        c.allowPlainSecrets(),
+        c.bookKeyFile(),
+        c.newWindow(),
+        c.oidc());
+  }
+
+  private Standalone.Launch launch(Config config, Standalone.WindowOpener opener) {
+    return Standalone.launch(config, log(), opener, TIMING, _ -> {}, null);
+  }
+
+  @Test
+  void aSecondLaunchNamingTheBookThatIsOpenOpensAWindow() throws Exception {
+    Probe first = new Probe();
+    Standalone.Started running = launchStarted(first);
+    Probe second = new Probe();
+    Path book = config().bookFile();
+
+    Standalone.Launch l = launch(naming(book), second.opener);
+
+    assertEquals(running.port(), assertInstanceOf(Standalone.Reused.class, l).port());
+    assertEquals(1, second.urls.size());
+  }
+
+  @Test
+  void aSecondLaunchNamingAnotherBookIsRefusedAndOpensNoWindow() throws Exception {
+    Probe first = new Probe();
+    Standalone.Started running = launchStarted(first);
+    Probe second = new Probe();
+    Path other = tmp.resolve("CANARY_OTHER_BOOK_77.sqlite");
+
+    StandaloneException e =
+        assertThrows(StandaloneException.class, () -> launch(naming(other), second.opener));
+
+    assertEquals(StandaloneException.Reason.OTHER_BOOK, e.reason());
+    assertEquals(1, e.reason().exitCode());
+    assertTrue(second.urls.isEmpty());
+    assertFalse(refusesConnections(running.port()), "the running instance stays up");
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("OTHER_BOOK"));
+    assertFalse(logged.contains("CANARY_OTHER_BOOK_77"));
+    assertFalse(logged.contains(CANARY_DIR));
+  }
+
+  @Test
+  void aSecondLaunchNamingAnotherBookBringsNoWindowForward() throws Exception {
+    Desktop desktop = new Desktop(() -> true);
+    Standalone.Launch l = launch(config(), desktop);
+    started.add(assertInstanceOf(Standalone.Started.class, l));
+    String cookie = openLaunchUrl(desktop.urls.get(0));
+    connect(l.port(), cookie);
+
+    assertThrows(
+        StandaloneException.class, () -> launch(naming(tmp.resolve("other.sqlite")), desktop));
+
+    assertEquals(0, desktop.asked.get());
+    assertEquals(1, desktop.urls.size());
   }
 
   @Test
