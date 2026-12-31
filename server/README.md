@@ -479,8 +479,9 @@ file may be up to 64 KiB.
 Before the file is read, the server checks it, and stops with `config.invalid` (`book-key-file`, never the path) if:
 it is missing or not a regular file (`BOOK_KEY_FILE_UNUSABLE`); it is inside the data folder or the folder of any book in
 the list, even one this server does not open, as given or with links followed, where a backup of one would carry both
-(`BOOK_KEY_FILE_IN_DATA_DIR`); or group or
-others can write to it (`BOOK_KEY_FILE_NOT_PRIVATE`). If group or others can read it, it logs the warning
+(`BOOK_KEY_FILE_IN_DATA_DIR`); or group or others can write to it (`BOOK_KEY_FILE_NOT_PRIVATE`). No book can be opened
+until that is put right: for a wrong place, move the file and change `book-key-file` to match. Versions before 0.3 did not
+look at the folders of the other books, so check the file's place before upgrading. If group or others can read it, it logs the warning
 `server.book_key_file_readable` and goes on: Docker and Kubernetes mount secrets readable by all, and the container
 has one user. Where there are no POSIX permissions (Windows) the permission checks are skipped. If the file's
 contents do not unlock a book (a damaged file, or a key that was revoked or replaced), the server logs
@@ -495,7 +496,11 @@ when it is changed with the recovery key.
 
 **What it protects.** A stolen backup or a stolen book file on its own: neither holds a machine key. **What it does
 not.** A stolen server, or a copy of its disk, with the key file on it: whoever has both can open the books whose keys
-it holds, as the server does. Keep the key file off backups of the data folder.
+it holds, as the server does. Whoever reads a file with several keys has a key to each of those books. Keep the key file off
+backups of the data folder.
+
+**Going back to a version before 0.3.** It cannot read a file with several keys, and every book then starts locked. Put
+back a file with only the key of the book that is to open by itself.
 
 ## Backup and restore
 

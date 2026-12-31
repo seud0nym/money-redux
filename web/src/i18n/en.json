@@ -1361,7 +1361,7 @@
       "rotateIntro": "If someone else may have seen your recovery key, replace it. The book is re-encrypted with a new key, which takes a few seconds, and the old recovery key no longer opens it.",
       "rotateContinue": "Get a new recovery key",
       "rotateOldKey": "Backups made before now still open with the old recovery key.",
-      "rotateMachineKey": "This book has a machine key, and the server's machine key file does not hold it, so it cannot be kept. Once you replace the recovery key, that machine key no longer opens the book: after each start of the server, someone has to unlock it. Make a new machine key afterwards and save it in the server's machine key file.",
+      "rotateMachineKey": "This book has a machine key, but the server could not get it from its machine key file, so it cannot be kept: the file does not hold it, or is not set, or cannot be used where it is. To keep it, cancel, put the file right and start again. Once you replace the recovery key, that machine key no longer opens the book: after each start of the server, someone has to unlock it. Make a new machine key afterwards and save it in the server's machine key file.",
       "rotateFinish": "Replace the key",
       "machineKeyStopsTitle": "The machine key will stop working",
       "removeTitle": "Remove encryption",
@@ -1384,7 +1384,8 @@
     },
     "machineKey": {
       "title": "Machine key",
-      "intro": "A machine key lets the server open the book by itself when it starts, without anyone typing the password. Save it in a file outside the server's data folder, and name that file in the server's book-key-file setting.",
+      "intro": "A machine key lets the server open the book by itself when it starts, without anyone typing the password. Save it in a file outside the server's data folder and outside the folder of every book in its list, and name that file in the server's book-key-file setting.",
+      "place": "If the file is in one of those folders, the server does not start and no book can be opened. Before you restart the server, move the file elsewhere and change the setting to match.",
       "severalBooks": "One file serves all the server's books. If it already has a key for another book, add this book's key on a new line. Each key must then be on one line: if the one already there is broken over several, join it first.",
       "protects": "It protects the book when a backup or the book file alone is stolen. It does not protect a stolen server: whoever has the server with the key file on it can open the book.",
       "present": "This book has a machine key.",

@@ -78,6 +78,7 @@ export function MachineKeySettings() {
     <Stack gap="sm">
       <Title order={3}>{t('book.machineKey.title')}</Title>
       <Text size="sm">{t('book.machineKey.intro')}</Text>
+      <Text size="sm">{t('book.machineKey.place')}</Text>
       <Text size="sm">{t('book.machineKey.severalBooks')}</Text>
       <Text size="sm">{t('book.machineKey.protects')}</Text>
       {present.isError ? (
