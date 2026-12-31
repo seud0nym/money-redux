@@ -243,6 +243,7 @@ function PlaceChoice({ books, disabled }: { books: BookList; disabled: boolean }
   const [choose, dialog] = useChosenBook()
   // The book at the default place, listed before, whose file is gone: setup would make another.
   const missing = books.books.find((b) => b.id === shownBook() && b.state === 'MISSING')
+  const folder = books.newBookFolder ?? missing?.folder
   // With other books this one can be given up, and the list has a button for it.
   const first = books.books.every((b) => b.state === 'NOT_MADE')
   return (
@@ -276,9 +277,7 @@ function PlaceChoice({ books, disabled }: { books: BookList; disabled: boolean }
       )}
       <Stack gap="xs">
         <Text style={{ overflowWrap: 'anywhere' }}>
-          {books.newBookFolder
-            ? t('book.setup.inFolder', { folder: books.newBookFolder })
-            : t('book.setup.inAppFolder')}
+          {folder ? t('book.setup.inFolder', { folder }) : t('book.setup.inAppFolder')}
         </Text>
         <Button
           variant="default"

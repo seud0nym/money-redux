@@ -28,7 +28,7 @@ public interface FileDialog {
 
   /**
    * Closes a dialog that is open, as if cancelled. May be called at any time, and again: one that
-   * is still on its way has no window to close yet.
+   * is still on its way has no window to close yet. Does not wait for it to be gone.
    */
   default void dismiss() {}
 

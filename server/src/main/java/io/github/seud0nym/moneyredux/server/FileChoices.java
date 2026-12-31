@@ -38,7 +38,7 @@ final class FileChoices implements AutoCloseable {
     }
   }
 
-  private static final Duration DISMISS_PAUSE = Duration.ofMillis(20);
+  private static final Duration DISMISS_PAUSE = Duration.ofMillis(50);
   private static final Duration DISMISS_WAIT = Duration.ofSeconds(3);
 
   private final FileDialog dialog;
@@ -101,6 +101,12 @@ final class FileChoices implements AutoCloseable {
     } finally {
       // Also after another error, which ends this thread: else no dialog could be shown again.
       synchronized (this) {
+        if (dismissed && state == FileChoiceState.CHOSEN) {
+          // Since it was looked at above.
+          state = FileChoiceState.CANCELLED;
+          path = null;
+          risk = null;
+        }
         last = new Choice(asked.id(), asked.kind(), state, path, risk);
       }
     }
@@ -148,8 +154,7 @@ final class FileChoices implements AutoCloseable {
             .start(
                 () -> {
                   try {
-                    while (isDismissed() && isAsking()) {
-                      dialog.dismiss();
+                    while (dismissed()) {
                       Thread.sleep(DISMISS_PAUSE);
                     }
                   } catch (InterruptedException e) {
@@ -161,6 +166,20 @@ final class FileChoices implements AutoCloseable {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
+  }
+
+  /**
+   * Closes the dialog if it is still to be closed. As one step: no other dialog can be asked for
+   * between the look and the closing, and be the one that is closed.
+   *
+   * @return false once there is none to close
+   */
+  private synchronized boolean dismissed() {
+    if (!dismissed || !isAsking()) {
+      return false;
+    }
+    dialog.dismiss();
+    return true;
   }
 
   private Choice known(String id) {

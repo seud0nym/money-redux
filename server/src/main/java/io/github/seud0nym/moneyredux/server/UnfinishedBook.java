@@ -256,6 +256,15 @@ final class UnfinishedBook {
     return isMarked(folder, FINISHED) && !isUnfinished(folder, log);
   }
 
+  /**
+   * At start: whether no setup has left anything in this folder to finish or delete. False if that
+   * cannot be told, such as for a folder that may not be looked into.
+   */
+  static boolean isUnmarked(Path folder) {
+    return Files.notExists(folder.resolve(MARKER), LinkOption.NOFOLLOW_LINKS)
+        && Files.notExists(folder.resolve(FINISHED), LinkOption.NOFOLLOW_LINKS);
+  }
+
   /** Whether a setup has begun a book in this folder, and it is not known to be finished. */
   static boolean isBegun(Path folder) {
     return isMarked(folder, MARKER);

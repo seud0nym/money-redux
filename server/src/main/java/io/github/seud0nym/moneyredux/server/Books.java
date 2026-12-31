@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -309,24 +310,17 @@ public final class Books implements AutoCloseable {
     ServedBook book = known(id);
     synchronized (changing) {
       if (book.holderOrNull() == null) {
-        ServedBook before = openOne();
-        BookHolder holder;
-        try {
-          // First, so that a book that does not open leaves the other as it is.
-          holder = holderOf(book);
-        } catch (BookException e) {
-          // The list shows why, until it is opened.
-          book.failed(e);
-          throw cannotOpen(e, book);
-        }
-        try {
-          if (before != null) {
-            leave(before);
-          }
-        } catch (RuntimeException e) {
-          holder.close();
-          throw e;
-        }
+        BookHolder holder =
+            inPlaceOfOpenOne(
+                () -> {
+                  try {
+                    return holderOf(book);
+                  } catch (BookException e) {
+                    // The list shows why, until it is opened.
+                    book.failed(e);
+                    throw cannotOpen(e, book);
+                  }
+                });
         book.opened(holder);
       }
       list.usedBy(Users.LOCAL, id);
@@ -381,9 +375,13 @@ public final class Books implements AutoCloseable {
   }
 
   private static void close(ServedBook book) {
+    close(book, () -> {});
+  }
+
+  private static void close(ServedBook book, Runnable begin) {
     BookHolder holder = book.holder();
     try {
-      holder.closeBook();
+      holder.closeBook(begin);
     } finally {
       if (holder.state() == BookState.CLOSED) {
         book.closed();
@@ -509,21 +507,13 @@ public final class Books implements AutoCloseable {
     synchronized (changing) {
       requireNotStopped();
       ServedBook known = servedAt(file);
-      if (known != null && (list.isListed(known.id()) || known.isUnfinished())) {
+      if (known != null && isTaken(known)) {
         open(known.id());
         return known.id();
       }
       requireBook(file, withoutKeyFile);
-      if (known != null) {
-        // The place of the first book, where there was none at the start.
-        leave(known);
-      }
       ServedBook book = new ServedBook(Uid.next(), file, throttles.get());
-      BookHolder holder = startedAt(book);
-      replaceOpenOne(holder);
-      if (known != null) {
-        remove(known);
-      }
+      BookHolder holder = startedInPlaceOf(known, book);
       connect(book);
       holder.listIn(list, book.id());
       book.opened(holder);
@@ -549,12 +539,12 @@ public final class Books implements AutoCloseable {
         throw new ApiException(409, ErrorCode.BOOK_EXISTS, Map.of());
       }
       ServedBook other = servedAt(file);
-      if (other != null && other != book) {
+      if (other != null && other != book && isTaken(other)) {
         throw new ApiException(409, ErrorCode.BOOK_FILE_LISTED, Map.of());
       }
       requireBook(file, withoutKeyFile);
-      BookHolder holder = startedAt(new ServedBook(id, file, book.throttle()));
-      replaceOpenOne(holder);
+      BookHolder holder =
+          startedInPlaceOf(other == book ? null : other, new ServedBook(id, file, book.throttle()));
       if (book == configured) {
         configured = null;
       }
@@ -574,16 +564,53 @@ public final class Books implements AutoCloseable {
         .orElse(null);
   }
 
-  /** Closes the open book, if there is one, for the one just started, or else closes that. */
-  private void replaceOpenOne(BookHolder started) {
+  /** Not so for the place of the first book, where there was none at the start. */
+  private boolean isTaken(ServedBook book) {
+    return list.isListed(book.id()) || book.isUnfinished();
+  }
+
+  /**
+   * Starts a book that the user chose, in place of the open one.
+   *
+   * @param vacant the place of the first book if the book is there, which is then no longer
+   *     offered; else null
+   * @throws ApiException as {@link #startedAt} and {@link #leave}
+   */
+  private BookHolder startedInPlaceOf(ServedBook vacant, ServedBook book) {
+    if (vacant != null && vacant.holderOrNull() != null) {
+      // Before the start: it may hold the lock of the book's file.
+      leave(vacant);
+    }
+    BookHolder holder = inPlaceOfOpenOne(() -> startedAt(book));
+    if (vacant != null) {
+      remove(vacant);
+    }
+    return holder;
+  }
+
+  /**
+   * Starts a book, and closes the one that is open, if there is one. The start may change the
+   * book's file, as when an older one is brought up to date: so it is made only once nothing stands
+   * in the way of closing the other, which stays as it is if the start fails.
+   *
+   * @throws RuntimeException as {@code start} and {@link #leave}: no book was started
+   */
+  private BookHolder inPlaceOfOpenOne(Supplier<BookHolder> start) {
+    ServedBook before = openOne();
+    if (before == null) {
+      return start.get();
+    }
+    AtomicReference<BookHolder> started = new AtomicReference<>();
     try {
-      if (openOne() instanceof ServedBook before) {
-        leave(before);
-      }
+      leave(before, () -> started.set(start.get()));
     } catch (RuntimeException e) {
-      started.close();
+      if (started.get() != null) {
+        started.get().close();
+      }
       throw e;
     }
+    // None yet if the other was closed already.
+    return started.get() != null ? started.get() : start.get();
   }
 
   /**
@@ -608,7 +635,7 @@ public final class Books implements AutoCloseable {
     } catch (BookException e) {
       throw refused(e, file);
     } catch (IOException e) {
-      throw refused(new BookException(BookException.Reason.OPEN_FAILED, e), file);
+      throw refused(failed(BookException.Reason.OPEN_FAILED, e), file);
     }
     if (!isBook) {
       throw new ApiException(409, ErrorCode.BOOK_FILE_NOT_A_BOOK, Map.of());
@@ -715,9 +742,18 @@ public final class Books implements AutoCloseable {
 
   /** Closes a book for another to take its place; one that is not finished is given up. */
   private void leave(ServedBook book) {
+    leave(book, () -> {});
+  }
+
+  /**
+   * As above.
+   *
+   * @param begin runs once nothing stands in the way any more: if it throws, nothing has changed
+   */
+  private void leave(ServedBook book, Runnable begin) {
     if (book.isUnfinished()) {
       try {
-        drop(book);
+        drop(book, begin);
         return;
       } catch (ApiException e) {
         if (e.code() != ErrorCode.BOOK_EXISTS) {
@@ -727,14 +763,18 @@ public final class Books implements AutoCloseable {
       }
     }
     if (isStandalone()) {
-      close(book);
+      close(book, begin);
     }
   }
 
   private void drop(ServedBook book) {
+    drop(book, () -> {});
+  }
+
+  private void drop(ServedBook book, Runnable begin) {
     BookHolder holder = book.holder();
     try {
-      holder.closeUnfinished();
+      holder.closeUnfinished(begin);
     } finally {
       if (holder.state() == BookState.CLOSED) {
         // Also after a close that reported an error: the book is gone from every window.

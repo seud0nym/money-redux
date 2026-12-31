@@ -279,6 +279,27 @@ describe('choosing a book or a folder on this computer', () => {
     expect(shownBook()).toBe('b')
   })
 
+  it('says where a new book in place of a missing one will be', async () => {
+    app.books = [{ id: 'b', name: 'CANARY_B', state: 'MISSING', folder: FOLDER }]
+    mount('b')
+
+    expect(await screen.findByText(`Your new book will be kept in ${FOLDER}`)).toBeInTheDocument()
+  })
+
+  it('closes the dialog when the app cannot say what was chosen, and can ask again', async () => {
+    app.asking = 1
+    app.refuse = { 'GET /api/file-choices/choice': ['INTERNAL_ERROR'] }
+    mount()
+    await click('Open a book file…')
+    await screen.findByRole('alert', undefined, { timeout: 3000 })
+    expect(sent('POST /api/file-choices/choice/cancel')).toHaveLength(1)
+
+    app.asking = 0
+    await click('Try again')
+
+    await screen.findByText(APP, undefined, { timeout: 3000 })
+  })
+
   it('keeps a new book in the folder chosen at setup, and says where', async () => {
     app.books = [{ id: 'first', name: null, state: 'NOT_MADE' }]
     mount('first')

@@ -167,7 +167,8 @@ routes (404 `NOT_FOUND`).
   another app has open (`BOOK_FILE_IN_USE`) or that cannot be opened (`BOOK_FILE_UNREADABLE`; `book.failed` has the
   reason); one that may be an encrypted book but has no `.keys` file beside it (`BOOK_FILE_NO_KEYS`; send
   `"withoutKeyFile": true` to go on, and unlock it with its recovery key); a folder that cannot be written in
-  (`FOLDER_NOT_WRITABLE`); and a place that the app, or uninstalling it, may delete (`PLACE_RESERVED`). To open a
+  (`FOLDER_NOT_WRITABLE`); and a place that the app, or uninstalling it, may delete, or a file that only goes
+  with a book, such as its log (`PLACE_RESERVED`). To open a
   `.replaced-` copy that a restore kept, first copy it, with its `.keys` file, under another name.
 - **A book still being made there** is noted in `books.json` as `making`, with its place, so that the next start can delete
   what an interrupted setup left. An older version of the app does not start with a list that has such a note.

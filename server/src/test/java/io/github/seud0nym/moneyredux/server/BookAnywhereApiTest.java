@@ -58,6 +58,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Making a book in a chosen folder and opening one from anywhere on the PC (issue #617). Synthetic
@@ -719,6 +720,19 @@ class BookAnywhereApiTest {
     assertNotABook(file);
   }
 
+  /** SQLite deletes a log as it closes the book, and its size can be that of an encrypted book. */
+  @ParameterizedTest
+  @ValueSource(strings = {"-wal", "-shm", "-journal", ".keys", ".keys.new", ".in-use"})
+  void aFileThatGoesWithABookIsNotOpenedAsOne(String suffix) throws Exception {
+    oneBook();
+    byte[] random = new byte[4096];
+    new Random(617).nextBytes(random);
+    Path file = Files.write(elsewhere.resolve(FILE_NAME + suffix), random);
+
+    String choice = assertRefused(file, "PLACE_RESERVED");
+    assertError(fromFileWithoutKeyFile(choice, true), 409, "PLACE_RESERVED");
+  }
+
   /** It can have the size of an encrypted book, and is never to be written to. */
   @ParameterizedTest
   @CsvSource({
@@ -1032,6 +1046,69 @@ class BookAnywhereApiTest {
     assertEquals(List.of(made), listedIds());
     assertEquals("UNLOCKED", state(made));
     assertFalse(Files.exists(fileA()));
+  }
+
+  /**
+   * The app still knows the place where it would have made the first book, but offers it no more.
+   */
+  private String madeElsewhereAtTheFirstStart() throws Exception {
+    serve();
+    madeIds.add(listed().required("current").asText());
+    String made = placeIn(elsewhere);
+    setupPlain(made);
+    name(made);
+    return made;
+  }
+
+  @Test
+  void aBookPutWhereTheFirstWouldHaveBeenCanBeOpened() throws Exception {
+    String made = madeElsewhereAtTheFirstStart();
+    plainBook(fileA(), NAME_A);
+
+    String id = opened(fromFile(choose("BOOK", fileA())));
+
+    assertEquals("UNLOCKED", state(id));
+    assertEquals(List.of(made, id), listedIds());
+  }
+
+  @Test
+  void aMissingBookIsFoundWhereTheFirstWouldHaveBeen() throws Exception {
+    String made = madeElsewhereAtTheFirstStart();
+    ok(post("/api/books/" + made + "/close", null, null));
+    Files.move(elsewhere.resolve(MADE).resolve("book.sqlite"), fileA());
+
+    ok(found(made, choose("BOOK", fileA())));
+
+    assertEquals("UNLOCKED", state(made));
+    assertEquals(List.of(made), listedIds());
+    serve();
+    assertEquals(List.of(made), listedIds());
+    assertEquals("UNLOCKED", state(made));
+  }
+
+  @Test
+  void anUnfinishedBookThatCannotBeLookedAtIsNotForgotten() throws Exception {
+    assumeTrue(data.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    oneBook();
+    String id = placeIn(elsewhere);
+    setupPlain(id);
+    byte[] list = Files.readAllBytes(data.resolve("books.json"));
+    stop();
+    Files.write(data.resolve("books.json"), list);
+    Path made = Files.createDirectories(elsewhere.resolve(MADE));
+    Path marker = Files.write(made.resolve(MARKER), new byte[0]);
+    Files.setPosixFilePermissions(made, PosixFilePermissions.fromString("---------"));
+    try {
+      assumeTrue(!Files.isReadable(made), "run as a user who may read anywhere");
+
+      serve();
+      assertEquals(id, listFile().required("making").get(0).required("id").asText());
+    } finally {
+      Files.setPosixFilePermissions(made, PosixFilePermissions.fromString("rwx------"));
+    }
+    serve();
+    assertFalse(Files.exists(marker));
+    assertFalse(listFile().has("making"));
   }
 
   @Test

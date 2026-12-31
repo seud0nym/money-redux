@@ -24,6 +24,7 @@ import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.imports.Extraction;
 import io.github.seud0nym.moneyredux.server.imports.StagingSamples;
+import io.github.seud0nym.moneyredux.server.standalone.FileDialog;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
@@ -1149,6 +1150,18 @@ class SeveralBooksApiTest {
     assertEquals(ID_A, lastUsed().required("local").asText());
     // The one that was to take its place is let go again.
     BookLock.acquire(inBooks(ID_B), log).close();
+    // Nor is one that the user chose from elsewhere opened, which could change it.
+    Path chosen =
+        Files.createDirectory(data.resolveSibling("CANARY_CHOSEN")).resolve("book.sqlite");
+    Book.create(chosen, log).close();
+    byte[] before = Files.readAllBytes(chosen);
+    books.askWith(_ -> chosen);
+    String choice = books.choices().ask(FileDialog.Kind.BOOK).id();
+    await("the choice", () -> books.choices().view(choice).state() == FileChoiceState.CHOSEN);
+    assertError(
+        post("/api/books/from-file", null, "{\"choice\": \"" + choice + "\"}"), 409, "BOOK_BUSY");
+    assertArrayEquals(before, Files.readAllBytes(chosen));
+    assertFalse(Files.exists(BookLock.pathFor(chosen)), "the chosen book was opened");
     gate.countDown();
     awaitImported(window);
     assertFalse(toldState(window, ID_A, "CLOSED"));

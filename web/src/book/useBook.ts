@@ -431,19 +431,26 @@ export function useChoosePlace() {
       })
       if (error || !data?.id) throw apiError(error)
       const id = data.id
+      const params = { path: { id } }
+      const cancel = () => api.POST('/api/file-choices/{id}/cancel', { params })
       let choice = data as FileChoice
       while (choice.state === 'ASKING') {
         await pause(CHOICE_REFRESH_MS, signal)
         if (signal.aborted) {
-          const { error } = await api.POST('/api/file-choices/{id}/cancel', {
-            params: { path: { id } },
-          })
+          const { error } = await cancel()
           if (error) throw apiError(error)
           return { ...choice, state: 'CANCELLED' }
         }
-        const answer = await api.GET('/api/file-choices/{id}', { params: { path: { id } } })
-        if (answer.error || !answer.data) throw apiError(answer.error)
-        choice = answer.data as FileChoice
+        try {
+          const answer = await api.GET('/api/file-choices/{id}', { params })
+          if (answer.error || !answer.data) throw apiError(answer.error)
+          choice = answer.data as FileChoice
+        } catch (e) {
+          // Nobody would wait for the dialog any more, and no other could be shown beside it. This
+          // may fail for the same reason, which is what the user is told.
+          await cancel().catch(() => undefined)
+          throw e
+        }
       }
       if (choice.state === 'FAILED') throw new ApiError('FILE_DIALOG_FAILED')
       return choice

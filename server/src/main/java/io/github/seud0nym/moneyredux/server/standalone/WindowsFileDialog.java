@@ -20,7 +20,6 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 
@@ -67,8 +66,6 @@ final class WindowsFileDialog implements FileDialog {
 
   /** The class of a dialog's window. */
   private static final String DIALOG_CLASS = "#32770";
-
-  private static final Duration DISMISS_WAIT = Duration.ofSeconds(2);
 
   private final LongSupplier owner;
   private final MethodHandle coInitializeEx;
@@ -194,22 +191,20 @@ final class WindowsFileDialog implements FileDialog {
    */
   @Override
   public void dismiss() {
-    long deadline = System.nanoTime() + DISMISS_WAIT.toNanos();
+    int thread = asking;
+    if (thread == 0) {
+      return;
+    }
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment dialogClass = wide(arena, DIALOG_CLASS);
-      while (asking != 0 && System.nanoTime() - deadline < 0) {
-        long window = 0;
-        do {
-          window = callLong(findWindowEx, 0L, window, dialogClass, MemorySegment.NULL);
-          if (window != 0
-              && callInt(getWindowThreadProcessId, window, MemorySegment.NULL) == asking) {
-            callInt(postMessage, window, WM_CLOSE, 0L, 0L);
-          }
-        } while (window != 0);
-        Thread.sleep(50);
-      }
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+      long window = 0;
+      do {
+        window = callLong(findWindowEx, 0L, window, dialogClass, MemorySegment.NULL);
+        if (window != 0
+            && callInt(getWindowThreadProcessId, window, MemorySegment.NULL) == thread) {
+          callInt(postMessage, window, WM_CLOSE, 0L, 0L);
+        }
+      } while (window != 0);
     }
   }
 

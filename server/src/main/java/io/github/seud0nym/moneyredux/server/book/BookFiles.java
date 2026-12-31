@@ -77,15 +77,19 @@ public final class BookFiles {
   }
 
   /**
-   * Whether the app may itself delete or replace a file named like this beside a book: a replaced
-   * book that a restore kept, or an unfinished copy. It may hold a whole book all the same.
+   * Whether the app or SQLite may itself delete or replace a file named like this beside a book: a
+   * replaced book that a restore kept, or an unfinished copy, which may hold a whole book all the
+   * same; or a book's log, key file or lock file, which is none.
    */
   public static boolean isPassing(String name) {
     return PASSING.test(name) || Book.isTemporaryName(name);
   }
 
   private static final Predicate<String> PASSING =
-      Pattern.compile(".+(\\.replaced-" + KeptBook.STAMP_PATTERN + "|\\.rekey|\\.kept\\.tmp)")
+      Pattern.compile(
+              ".+(\\.replaced-"
+                  + KeptBook.STAMP_PATTERN
+                  + "|\\.rekey|\\.kept\\.tmp|-wal|-shm|-journal|\\.keys(\\..*)?|\\.in-use)")
           .asMatchPredicate();
 
   /**

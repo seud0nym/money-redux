@@ -497,17 +497,19 @@ final class BookList {
     for (Noted m : List.copyOf(making.values())) {
       Path book = dataDir.resolve(m.place());
       Path folder = book.getParent();
-      if (UnfinishedBook.isUnfinished(folder, log)) {
+      if (find(book) != null) {
+        dropMaking(m);
+      } else if (UnfinishedBook.isUnfinished(folder, log)) {
         if (UnfinishedBook.deleteElsewhere(book, log)) {
           dropMaking(m);
         }
       } else if (UnfinishedBook.isFinished(folder, log)
-          && Files.isRegularFile(book, LinkOption.NOFOLLOW_LINKS)
-          && find(book) == null) {
+          && Files.isRegularFile(book, LinkOption.NOFOLLOW_LINKS)) {
         add(m.id(), nameIn(book), book, null);
         takenIn.add(book);
         unsaved = true;
-      } else if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) {
+      } else if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)
+          && UnfinishedBook.isUnmarked(folder)) {
         // Something else has the place now.
         dropMaking(m);
       }
