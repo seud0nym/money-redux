@@ -21,7 +21,7 @@ public final class ConfigException extends Exception implements FailureWrapper {
     /** The book file is one of the app's own files in the data folder. */
     BOOK_FILE_RESERVED,
     /**
-     * The machine key file ({@code book-key-file}) is inside the data folder or the book's folder,
+     * The machine key file ({@code book-key-file}) is inside the data folder or a book's folder,
      * where a backup of one would carry both.
      */
     BOOK_KEY_FILE_IN_DATA_DIR,

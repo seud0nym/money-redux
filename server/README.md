@@ -40,7 +40,7 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Allowed host names | `--allowed-hosts` | `MONEYREDUX_ALLOWED_HOSTS` | `allowed-hosts` | none; server only |
 | Allow a shared data folder | `--allow-shared-data-dir` | `MONEYREDUX_ALLOW_SHARED_DATA_DIR` | | `false`; `true` accepts a configured data folder that group or others can write to; server only, and never read from the properties file |
 | Allow plain secrets | `--allow-plain-secrets` | `MONEYREDUX_ALLOW_PLAIN_SECRETS` | | `false`; `true` lets any admitted client send and receive passwords and keys over plain HTTP; server only, and never read from the properties file |
-| Machine key file | `--book-key-file` | `MONEYREDUX_BOOK_KEY_FILE` | `book-key-file` | none; the file holding the machine key that unlocks an encrypted book at start; a relative path is taken from the working folder; server only |
+| Machine key file | `--book-key-file` | `MONEYREDUX_BOOK_KEY_FILE` | `book-key-file` | none; the file holding the machine keys that unlock encrypted books at start; a relative path is taken from the working folder; server only |
 | OIDC issuer | `--oidc-issuer` | `MONEYREDUX_OIDC_ISSUER` | `oidc-issuer` | none; the provider people can sign in through ([Single sign-on](#single-sign-on-oidc), below); server only, as are the next three, and all four are needed or none |
 | OIDC client id | `--oidc-client-id` | `MONEYREDUX_OIDC_CLIENT_ID` | `oidc-client-id` | none |
 | OIDC client secret file | `--oidc-client-secret-file` | `MONEYREDUX_OIDC_CLIENT_SECRET_FILE` | `oidc-client-secret-file` | none; the file holding the client secret; a relative path is taken from the working folder |
@@ -94,7 +94,7 @@ or, in standalone, opened from its file with the routes below, was the one `book
 in `books/` when the list was made again.
 
 - **A server opens every book in the list at start**, if it is in the data folder or `book-file` names it. The encrypted
-  ones start locked, unless the machine key opens them. One that cannot be opened is listed with its problem
+  ones start locked, unless a machine key opens them. One that cannot be opened is listed with its problem
   (`book.failed` has the reason) and does not stop the others, or the server. For now, everyone with an account can open
   every one of them.
 - **Standalone has one open at a time**: the one `book-file` names if it is set, else the one used last, else the list if
@@ -464,29 +464,43 @@ locked, and someone unlocks it in the browser; with a machine key file the serve
 1. Unlock the book, then in *Settings → Security → Machine key* make a machine key (the password is typed again).
    It is 32 random bytes with its own wrap in the book's key file, shown once, as 14 groups of four characters.
    Making another replaces it; *Revoke* removes its wrap, and the server then starts locked.
-2. Save it to a file, alone (the download is exactly that), outside the data folder and outside the book's folder,
+2. Save it to a file, alone (the download is exactly that), outside the data folder and outside every book's folder,
    readable by the server's user and writable by no one else. In a container, mount it as a secret.
 3. Set `book-key-file` to that file's path (flag, `MONEYREDUX_BOOK_KEY_FILE` or `money-redux.properties`).
 
+**For another book**, make its machine key in the same way, with that book open, and add it to the same file on a line of its
+own. The order does not matter, and nothing says which key is which: at start the server tries each on every encrypted book.
+A book with no key in the file starts locked, so some can open by themselves while others wait for their password. When a
+book's key is replaced, replace its line; one that is left behind opens nothing. A file with a single key may break it over
+several lines; with more than one, each needs to be whole on its line. Lines that are neither blank nor a key, a comment for
+example, are ignored, and the log says how many there are (`server.book_key_file_lines_invalid`, never what they say). The
+file may be up to 64 KiB.
+
 Before the file is read, the server checks it, and stops with `config.invalid` (`book-key-file`, never the path) if:
-it is missing or not a regular file (`BOOK_KEY_FILE_UNUSABLE`); it is inside the data folder or the book's folder,
-as given or with links followed, where a backup of one would carry both (`BOOK_KEY_FILE_IN_DATA_DIR`); or group or
-others can write to it (`BOOK_KEY_FILE_NOT_PRIVATE`). If group or others can read it, it logs the warning
+it is missing or not a regular file (`BOOK_KEY_FILE_UNUSABLE`); it is inside the data folder or the folder of any book in
+the list, even one this server does not open, as given or with links followed, where a backup of one would carry both
+(`BOOK_KEY_FILE_IN_DATA_DIR`); or group or others can write to it (`BOOK_KEY_FILE_NOT_PRIVATE`). No book can be opened
+until that is put right: for a wrong place, move the file and change `book-key-file` to match. Versions before 0.3 did not
+look at the folders of the other books, so check the file's place before upgrading. If group or others can read it, it logs the warning
 `server.book_key_file_readable` and goes on: Docker and Kubernetes mount secrets readable by all, and the container
 has one user. Where there are no POSIX permissions (Windows) the permission checks are skipped. If the file's
-contents do not unlock the book (a damaged file, or a key that was revoked or replaced), the server logs
-`book.unlock_failed` and starts locked; browser unlock still works. The key is read into a byte array and zeroed
-after use; it is never in a flag or the environment, which show up in `docker inspect` and process listings.
+contents do not unlock a book (a damaged file, or a key that was revoked or replaced), the server logs
+`book.unlock_failed` and that book starts locked; browser unlock still works. The keys are read into byte arrays and
+zeroed after use; they are never in a flag or the environment, which show up in `docker inspect` and process listings.
 
-Replacing the recovery key (*Settings → Security*) keeps the machine key if the file still holds it: the server reads
+Replacing a book's recovery key (*Settings → Security*) keeps its machine key if the file still holds it: the server reads
 the file again then. If it does not (or `book-key-file` is not set), the screen says before the change that the machine
 key will stop working; make a new one afterwards. A file that is missing or refused still stops the next start, as
 above: put it right, or remove `book-key-file`, before restarting. Changing the password keeps the machine key, except
 when it is changed with the recovery key.
 
-**What it protects.** A stolen backup or a stolen book file on its own: neither holds the machine key. **What it does
-not.** A stolen server, or a copy of its disk, with the key file on it: whoever has both can open the book, as the
-server does. Keep the key file off backups of the data folder.
+**What it protects.** A stolen backup or a stolen book file on its own: neither holds a machine key. **What it does
+not.** A stolen server, or a copy of its disk, with the key file on it: whoever has both can open the books whose keys
+it holds, as the server does. Whoever reads a file with several keys has a key to each of those books. Keep the key file off
+backups of the data folder.
+
+**Going back to a version before 0.3.** It cannot read a file with several keys, and every book then starts locked. Put
+back a file with only the key of the book that is to open by itself.
 
 ## Backup and restore
 

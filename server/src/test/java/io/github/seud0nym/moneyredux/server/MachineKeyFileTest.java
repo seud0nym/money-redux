@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -76,7 +77,8 @@ class MachineKeyFileTest {
 
   private ConfigException refused(Path keyFile) {
     ConfigException e =
-        assertThrows(ConfigException.class, () -> MachineKeyFile.check(config(keyFile), log));
+        assertThrows(
+            ConfigException.class, () -> MachineKeyFile.check(config(keyFile), List.of(), log));
     assertEquals(ConfigKey.BOOK_KEY_FILE, e.key());
     return e;
   }
@@ -87,21 +89,21 @@ class MachineKeyFileTest {
 
   @Test
   void noKeyFileConfiguredIsNotChecked() throws Exception {
-    MachineKeyFile.check(config(null), log);
+    MachineKeyFile.check(config(null), List.of(), log);
     assertEquals("", logged());
   }
 
   @Test
   void anOwnerOnlyFileOutsideTheDataAndBookFoldersPassesAndLogsNothing() throws Exception {
     assumeTrue(posix());
-    MachineKeyFile.check(config(keyFile(outside, "rw-------")), log);
+    MachineKeyFile.check(config(keyFile(outside, "rw-------")), List.of(), log);
     assertEquals("", logged());
   }
 
   @Test
   void anOwnerReadOnlyFilePassesAndLogsNothing() throws Exception {
     assumeTrue(posix());
-    MachineKeyFile.check(config(keyFile(outside, "r--------")), log);
+    MachineKeyFile.check(config(keyFile(outside, "r--------")), List.of(), log);
     assertEquals("", logged());
   }
 
@@ -121,6 +123,49 @@ class MachineKeyFileTest {
   void aFileInTheBooksFolderIsRefusedAsInDataDir() throws Exception {
     Path f = keyFile(bookFolder, "rw-------");
     assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, refused(f).reason());
+  }
+
+  @Test
+  void aFileWhereTheLinkOfTheFolderForBooksLeadsIsRefusedWithNoBookListed() throws Exception {
+    // A start whose list was lost takes in the books there, after this check.
+    Path elsewhere = Files.createDirectories(root.resolve("books-elsewhere"));
+    Files.createSymbolicLink(data.resolve(BookList.FOLDER), elsewhere);
+    Path f = keyFile(Files.createDirectories(elsewhere.resolve("one")), "rw-------");
+    assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, refused(f).reason());
+  }
+
+  private ConfigException.Reason refusedBeside(Path keyFile, Path... books) {
+    ConfigException e =
+        assertThrows(
+            ConfigException.class,
+            () -> MachineKeyFile.check(config(keyFile), List.of(books), log));
+    assertEquals(ConfigKey.BOOK_KEY_FILE, e.key());
+    return e.reason();
+  }
+
+  @Test
+  void aFileInTheFolderOfAnyListedBookIsRefusedAsInDataDir() throws Exception {
+    Path first = Files.createDirectories(root.resolve("first"));
+    Path second = Files.createDirectories(root.resolve("second"));
+    Path f = keyFile(Files.createDirectories(second.resolve("sub")), "rw-------");
+    // Neither book is there: a backup of the folder may have been made while it was.
+    assertEquals(
+        ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR,
+        refusedBeside(f, first.resolve("a.sqlite"), second.resolve("b.sqlite")));
+    if (posix()) {
+      MachineKeyFile.check(config(f), List.of(first.resolve("a.sqlite")), log);
+    }
+  }
+
+  @Test
+  void aFileBesideAListedBookThatALinkLeadsToIsRefusedAsInDataDir() throws Exception {
+    Path first = Files.createDirectories(root.resolve("first"));
+    Path real = Files.createDirectories(root.resolve("real"));
+    Files.writeString(real.resolve("a.sqlite"), "synthetic");
+    Files.createSymbolicLink(first.resolve("a.sqlite"), real.resolve("a.sqlite"));
+    assertEquals(
+        ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR,
+        refusedBeside(keyFile(real, "rw-------"), first.resolve("a.sqlite")));
   }
 
   @Test
@@ -179,7 +224,8 @@ class MachineKeyFileTest {
     Path f = keyFile(data, "rw-------");
     Path dataDir = Path.of(link + "/..");
     ConfigException e =
-        assertThrows(ConfigException.class, () -> MachineKeyFile.check(config(dataDir, f), log));
+        assertThrows(
+            ConfigException.class, () -> MachineKeyFile.check(config(dataDir, f), List.of(), log));
     assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, e.reason());
   }
 
@@ -200,14 +246,14 @@ class MachineKeyFileTest {
     Path other = Files.createDirectories(root.resolve("secrets"));
     Path link = other.resolve("link.key");
     Files.createSymbolicLink(link, real);
-    MachineKeyFile.check(config(link), log);
+    MachineKeyFile.check(config(link), List.of(), log);
   }
 
   @Test
   void aFolderNextToTheDataFolderWithTheSamePrefixIsNotInsideIt() throws Exception {
     assumeTrue(posix());
     Path sibling = Files.createDirectories(root.resolve("data-keys"));
-    MachineKeyFile.check(config(keyFile(sibling, "rw-------")), log);
+    MachineKeyFile.check(config(keyFile(sibling, "rw-------")), List.of(), log);
   }
 
   @Test
@@ -248,28 +294,28 @@ class MachineKeyFileTest {
   @Test
   void aGroupReadableFileIsAcceptedWithTheReadableWarning() throws Exception {
     assumeTrue(posix());
-    MachineKeyFile.check(config(keyFile(outside, "rw-r-----")), log);
+    MachineKeyFile.check(config(keyFile(outside, "rw-r-----")), List.of(), log);
     assertTrue(logged().contains("server.book_key_file_readable"), logged());
   }
 
   @Test
   void anOthersReadableFileLike0644IsAcceptedWithTheReadableWarning() throws Exception {
     assumeTrue(posix());
-    MachineKeyFile.check(config(keyFile(outside, "rw-r--r--")), log);
+    MachineKeyFile.check(config(keyFile(outside, "rw-r--r--")), List.of(), log);
     assertTrue(logged().contains("server.book_key_file_readable"), logged());
   }
 
   @Test
   void aReadOnlyEverybodyFileLike0444IsAcceptedWithTheReadableWarning() throws Exception {
     assumeTrue(posix());
-    MachineKeyFile.check(config(keyFile(outside, "r--r--r--")), log);
+    MachineKeyFile.check(config(keyFile(outside, "r--r--r--")), List.of(), log);
     assertTrue(logged().contains("server.book_key_file_readable"), logged());
   }
 
   @Test
   void neitherARefusalNorTheWarningLogsThePathOrTheFolderName() throws Exception {
     assumeTrue(posix());
-    MachineKeyFile.check(config(keyFile(outside, "rw-r--r--")), log);
+    MachineKeyFile.check(config(keyFile(outside, "rw-r--r--")), List.of(), log);
     refused(keyFile(Files.createDirectories(outside.resolve("x")), "rw-rw-rw-"));
     assertFalse(logged().contains(CANARY_DIR), logged());
     assertFalse(logged().contains(root.toString()), logged());

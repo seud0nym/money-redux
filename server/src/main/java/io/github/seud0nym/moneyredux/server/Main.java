@@ -129,16 +129,13 @@ public final class Main {
     }
     Oidc oidc;
     try {
-      // Before the book starts, which reads the machine key file if the book is encrypted.
-      MachineKeyFile.check(config, log);
+      // Before anything in the data folder is written, even its lock file, which the setting could
+      // name. The list of books is looked at below, once no other app can change it.
+      MachineKeyFile.checkPlace(config, List.of());
       // Reads the client secret; the provider is asked for nothing until someone signs in.
       oidc = config.oidc() == null ? null : Oidc.open(config.oidc(), InstantSource.system());
     } catch (ConfigException e) {
-      log.event(Code.CONFIG_INVALID)
-          .with(Field.CONFIG_REASON, e.reason())
-          .with(Field.CONFIG_KEY, e.key())
-          .emit();
-      System.exit(2); // lint-allow-console
+      refuse(e, log);
       return;
     } catch (RuntimeException e) {
       // Such as a trust store of the operator's that Java cannot read, for the provider's TLS.
@@ -168,6 +165,19 @@ public final class Main {
     }
     if (lock == null) {
       log.event(Code.SERVER_DATA_DIR_IN_USE).emit();
+      System.exit(1); // lint-allow-console
+      return;
+    }
+    // Before the books start, which reads the file if one is encrypted, and changes the list.
+    try {
+      if (config.bookKeyFile() != null) {
+        MachineKeyFile.check(config, BookList.read(config.dataDir(), log).files(), log);
+      }
+    } catch (ConfigException e) {
+      refuse(e, log);
+      return;
+    } catch (BookListException e) {
+      // Logged with its reason.
       System.exit(1); // lint-allow-console
       return;
     }
@@ -229,6 +239,14 @@ public final class Main {
       return;
     }
     awaitStopThenExit(stop, shutdown::run);
+  }
+
+  private static void refuse(ConfigException e, Log log) {
+    log.event(Code.CONFIG_INVALID)
+        .with(Field.CONFIG_REASON, e.reason())
+        .with(Field.CONFIG_KEY, e.key())
+        .emit();
+    System.exit(2); // lint-allow-console
   }
 
   /**

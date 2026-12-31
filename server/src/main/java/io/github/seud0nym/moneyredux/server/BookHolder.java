@@ -202,8 +202,8 @@ public final class BookHolder implements AutoCloseable {
    */
   record Rotation(char[] recoveryKey, boolean machineKeyDropped, boolean signInUnlockDropped) {}
 
-  /** See {@link #machineKeyFrom}. Set once, before the holder is served. */
-  private volatile Supplier<byte[]> machineKeySource = () -> null;
+  /** See {@link #machineKeysFrom}. Set once, before the holder is served. */
+  private volatile Supplier<List<byte[]>> machineKeySource = List::of;
 
   /** See {@link #listIn}. Set once, before the holder is served, as is the book's id in it. */
   private volatile BookList list;
@@ -300,13 +300,13 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * How to read the server's machine key ({@code book-key-file}) again when the recovery key is
-   * replaced, so that the machine key keeps working ({@link #beginRotate}).
+   * How to read the server's machine keys ({@code book-key-file}) again when the recovery key is
+   * replaced, so that the book's own keeps working ({@link #beginRotate}).
    *
-   * @param source gives 32 bytes, zeroed here after use, or null if there is none to be had, with
+   * @param source gives the keys, zeroed here after use, or none if there are none to be had, with
    *     the reason already logged
    */
-  void machineKeyFrom(Supplier<byte[]> source) {
+  void machineKeysFrom(Supplier<List<byte[]>> source) {
     machineKeySource = source;
   }
 
@@ -810,14 +810,15 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * At start, in server mode: unlocks a locked book with the machine key (D18.5). If the key does
-   * not open it, the book stays locked, the reason is logged ({@code book.unlock_failed}, by {@link
-   * BookUnlock}, or {@code book.failed} by the book), and browser unlock still works.
+   * At start, in server mode: unlocks a locked book with its own machine key, if that is among the
+   * server's (D18.5). If none opens it, the book stays locked, the reason is logged once ({@code
+   * book.unlock_failed}, by {@link BookUnlock}, or {@code book.failed} by the book), and browser
+   * unlock still works.
    *
-   * @param machineKey 32 bytes; not changed, the caller zeroes it
+   * @param machineKeys not changed, the caller zeroes them
    * @return whether the book is now unlocked
    */
-  boolean unlockWithMachineKey(byte[] machineKey) {
+  boolean unlockWithMachineKey(List<byte[]> machineKeys) {
     attempts.lock();
     try {
       if (state != BookState.LOCKED) {
@@ -826,7 +827,7 @@ public final class BookHolder implements AutoCloseable {
       if (!Rekey.settleKept(file, log)) {
         return false;
       }
-      return openAs(KeyFile.MACHINE, machineKey);
+      return open(() -> BookUnlock.withMachineKey(file, machineKeys, log));
     } finally {
       attempts.unlock();
     }
@@ -850,7 +851,7 @@ public final class BookHolder implements AutoCloseable {
           && Rekey.settleKept(file, log)
           && finishPendingKeyFile()
           && keyFileWith(holder) != null) {
-        openAs(holder, password);
+        open(() -> BookUnlock.withSecret(file, holder, password, log));
       }
     } catch (RuntimeException e) {
       // Such as an import folder that cannot be written: no error handler sees it, so log it here.
@@ -861,14 +862,14 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * Under attempts, with a locked book: opens it with a holder's secret, and serves it.
+   * Under attempts, with a locked book: opens it through its key file, and serves it.
    *
    * @return false if it stays locked; the reason is logged
    */
-  private boolean openAs(String holder, byte[] secret) {
+  private boolean open(Supplier<Book> unlock) {
     Book opened;
     try {
-      opened = BookUnlock.withSecret(file, holder, secret, log);
+      opened = unlock.get();
     } catch (BookException | BookKeyException e) {
       // Logged with its reason by BookUnlock or Book.
       return false;
@@ -1550,27 +1551,27 @@ public final class BookHolder implements AutoCloseable {
 
   /**
    * {@code to} with a wrap of {@code newKey} for the machine key that opens {@code from}'s machine
-   * wrap, read from the server's machine key file; null if there is no key to be had from it, or it
-   * holds another key, which must not start to open the book (logged as {@code book.unlock_failed},
+   * wrap, found in the server's machine key file; null if there is no key to be had from it, or it
+   * holds only others, which must not start to open the book (logged as {@code book.unlock_failed},
    * as at start).
    */
   private KeyFile rewrapMachineKey(KeyFile from, KeyFile to, byte[] newKey) {
-    byte[] machineKey = machineKeySource.get();
-    if (machineKey == null) {
+    List<byte[]> machineKeys = machineKeySource.get();
+    if (machineKeys.isEmpty()) {
       return null;
     }
     try {
-      Arrays.fill(from.unwrap(KeyFile.MACHINE, machineKey), (byte) 0);
-      return to.withMachineWrap(machineKey, newKey);
+      return to.withMachineWrap(from.ownMachineKey(machineKeys), newKey);
     } catch (BookKeyException e) {
-      // The file holds another machine key: the caller tells the user this one will stop working.
+      // The file holds only other machine keys: the caller tells the user this one will stop
+      // working.
       log.event(Code.BOOK_UNLOCK_FAILED)
           .with(Field.BOOK_KEY_REASON, e.reason())
           .with(Field.EXCEPTION, e)
           .emit();
       return null;
     } finally {
-      Arrays.fill(machineKey, (byte) 0);
+      MachineKey.zero(machineKeys);
     }
   }
 

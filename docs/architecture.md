@@ -264,8 +264,8 @@ making another and renaming one (issue #614: `Books`, `UnfinishedBook`, `BooksHa
 close and make one (issue #618: `BookMenu`, `BooksPage`, `WhichBook` in `web/src/book`), and deleting one or taking it off
 the list (issue #615: `Books`, `BookFiles`), and the screens to rename, delete and take one off the list (issue #619:
 `BookActions` in `web/src/book`), and opening or making a book anywhere on the PC in standalone (issue #617:
-`FileChoices`, `ChosenBooksHandler`, `standalone/FileDialog`; `ChosenPlace` in `web/src/book`). Not built yet: several
-machine keys. In standalone one book is open at a time, as in Money. A server has several
+`FileChoices`, `ChosenBooksHandler`, `standalone/FileDialog`; `ChosenPlace` in `web/src/book`), and a machine key for
+each book (issue #616: `MachineKey`, `MachineKeyFile`). In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 
 | Option for a server | For | Against |
@@ -386,6 +386,7 @@ open at once: each person picks their own, and each book lists who may open it.
   the book is opened.
 - **`book-key-file` may hold several machine keys**, one on each line, tried against each book in turn; a file with
   one key works as before. A machine key belongs to one book, so one book can open at start while another waits.
+  The file may not be in the folder of any book in the list, whether or not the server opens that book.
 
 **Making, renaming and deleting**
 

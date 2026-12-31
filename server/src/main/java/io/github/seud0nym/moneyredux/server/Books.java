@@ -38,7 +38,7 @@ import java.util.function.Supplier;
  * import and windows of its own ({@link ServedBook}), and which of them a request is for.
  *
  * <p>A server opens at start every book of its list that is in its data folder or named by {@code
- * book-file}; the encrypted ones stay locked, unless the machine key opens them. Standalone has one
+ * book-file}; the encrypted ones stay locked, unless a machine key opens them. Standalone has one
  * open at a time: the one used last, or the one {@code book-file} names if that is set, until it is
  * closed or another opened.
  */
@@ -220,12 +220,14 @@ public final class Books implements AutoCloseable {
 
   /** Server mode: a book that cannot be opened is listed with its problem, and stops nothing. */
   private void openAll() {
-    for (ServedBook book : books.values()) {
-      try {
-        book.opened(holderOf(book));
-      } catch (BookException e) {
-        // Logged with its reason.
-        book.failed(e);
+    try (MachineKeyFile.Keys machineKeys = new MachineKeyFile.Keys(config, log)) {
+      for (ServedBook book : books.values()) {
+        try {
+          book.opened(holderOf(book, machineKeys::get));
+        } catch (BookException e) {
+          // Logged with its reason.
+          book.failed(e);
+        }
       }
     }
   }
@@ -268,22 +270,31 @@ public final class Books implements AutoCloseable {
    *     gone: only the place {@code book-file} names is offered for a new one
    */
   private BookHolder holderOf(ServedBook book) {
+    return holderOf(book, List::of);
+  }
+
+  /** As above, for an encrypted book that one of these machine keys may open. */
+  private BookHolder holderOf(ServedBook book, Supplier<List<byte[]>> machineKeys) {
     if (book != configured && !Files.exists(book.file(), LinkOption.NOFOLLOW_LINKS)) {
       // One that may not be looked at is not known to be gone.
       boolean gone = Files.notExists(book.file(), LinkOption.NOFOLLOW_LINKS);
       throw failed(gone ? BookException.Reason.NOT_FOUND : BookException.Reason.OPEN_FAILED, null);
     }
-    BookHolder holder = started(book);
+    BookHolder holder = started(book, machineKeys);
     holder.listIn(list, book.id());
     return holder;
   }
 
-  private BookHolder started(ServedBook book) {
+  private BookHolder started(ServedBook book, Supplier<List<byte[]>> machineKeys) {
     try {
-      return BookStarter.start(
-          config,
-          new BookStarter.Place(book.id(), book.file(), locale, book.throttle(), extractor, turn),
-          log);
+      BookHolder holder =
+          BookStarter.start(
+              config,
+              new BookStarter.Place(
+                  book.id(), book.file(), locale, book.throttle(), extractor, turn, machineKeys),
+              log);
+      holder.machineKeysFrom(() -> MachineKeyFile.checkAndRead(config, list.files(), log));
+      return holder;
     } catch (BookException e) {
       // Logged by BookStarter or Book.
       throw e;
@@ -471,7 +482,7 @@ public final class Books implements AutoCloseable {
     ServedBook book = new ServedBook(id, place, throttles.get());
     BookHolder holder;
     try {
-      holder = started(book);
+      holder = started(book, List::of);
     } catch (BookException e) {
       // Logged with its reason.
       throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
@@ -673,7 +684,7 @@ public final class Books implements AutoCloseable {
   private BookHolder startedAt(ServedBook book) {
     BookHolder holder;
     try {
-      holder = started(book);
+      holder = started(book, List::of);
     } catch (BookException e) {
       // Logged with its reason.
       throw refused(e, book.file());

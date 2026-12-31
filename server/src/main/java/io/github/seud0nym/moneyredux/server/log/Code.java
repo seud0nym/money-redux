@@ -63,6 +63,12 @@ public enum Code implements LogCode {
   SERVER_BOOK_KEY_FILE_READABLE(
       "server.book_key_file_readable", Level.WARN, EnumSet.noneOf(Field.class)),
   /**
+   * Server mode: how many lines of the machine key file, blank ones apart, are no machine key. The
+   * keys on the others are used.
+   */
+  SERVER_BOOK_KEY_FILE_LINES_INVALID(
+      "server.book_key_file_lines_invalid", Level.WARN, EnumSet.of(BOOK_KEY_REASON, COUNT)),
+  /**
    * The owner-only {@code crash/} folder in the data folder could not be made (D18.7). Logged, not
    * refused, but a crash file may then land where others can read it: fix or remove {@code crash}.
    */

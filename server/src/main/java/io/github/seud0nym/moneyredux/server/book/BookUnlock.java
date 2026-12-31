@@ -7,6 +7,8 @@ import io.github.seud0nym.moneyredux.server.log.Field;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.List;
+import java.util.function.Function;
 
 /**
  * Opens an encrypted book with its key file and a password or machine key, or with the recovery key
@@ -56,10 +58,26 @@ public final class BookUnlock {
    * @throws BookException as {@link Book#open(Path, byte[], Log)}, for any other failure to open
    */
   public static Book withSecret(Path bookFile, String holder, byte[] secret, Log log) {
+    return withKeyFile(bookFile, keys -> keys.unwrap(holder, secret), log);
+  }
+
+  /**
+   * Opens the book with whichever of the server's machine keys is its own ({@link
+   * KeyFile#ownMachineKey}). That the others are not is no failure, and is not logged.
+   *
+   * @throws BookKeyException as {@link #withSecret}, {@code UNLOCK_FAILED} if none is
+   * @throws BookException as {@link #withSecret}
+   */
+  public static Book withMachineKey(Path bookFile, List<byte[]> machineKeys, Log log) {
+    return withKeyFile(
+        bookFile, keys -> keys.unwrap(KeyFile.MACHINE, keys.ownMachineKey(machineKeys)), log);
+  }
+
+  private static Book withKeyFile(Path bookFile, Function<KeyFile, byte[]> unwrap, Log log) {
     KeyFile keys = KeyFile.read(bookFile, log);
     byte[] dataKey;
     try {
-      dataKey = keys.unwrap(holder, secret);
+      dataKey = unwrap.apply(keys);
     } catch (BookKeyException e) {
       throw fail(log, e);
     }
