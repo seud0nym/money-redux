@@ -48,7 +48,13 @@ const accounts = [
   { uid: SAVINGS, name: 'Canary Savings', kind: 'bank', currency: 'USD', closed: false },
   { uid: EURO, name: 'Canary Euro', kind: 'bank', currency: 'EUR', closed: false },
   { uid: 'a-old', name: 'Canary Closed', kind: 'bank', currency: 'USD', closed: true },
-].map((a) => ({ ...a, balanceCents: 0, clearedBalanceCents: 0, favourite: false }))
+].map((a) => ({
+  ...a,
+  balanceCents: 0,
+  availableCents: 0,
+  clearedBalanceCents: 0,
+  favourite: false,
+}))
 
 const categories = [
   {
@@ -334,17 +340,17 @@ it('names the button after the type chosen', async () => {
   expect(sent('GET', '/api/accounts/{uid}/transfer-targets')).toHaveLength(0)
 })
 
-it('offers a card only Common transfers', async () => {
+it('is not offered on a card', async () => {
   const user = userEvent.setup()
   kind = 'credit_card'
   renderPage()
   const form = await entryForm()
   const common = () => within(form).queryByRole('button', { name: /^Common/ })
   expect(common()).not.toBeInTheDocument()
-  await typedIn(user, form, 'Credit')
-  expect(common()).not.toBeInTheDocument()
-  await typedIn(user, form, 'Transfer')
-  expect(common()).toHaveAccessibleName('Common transfers')
+  for (const type of ['Credit', 'Transfer']) {
+    await typedIn(user, form, type)
+    expect(common()).not.toBeInTheDocument()
+  }
 })
 
 it('lists this account\u2019s bills of the type\u2019s direction', async () => {
