@@ -65,8 +65,8 @@ const server = vi.hoisted(() => {
     const opened = /^\/api\/books\/(.+)\/open$/.exec(path)?.[1]
     if (opened) {
       const book = fake.books.find((b) => b.id === opened)!
-      if (book.state === 'MISSING') {
-        return error(409, 'BOOK_OPEN_FAILED', { problem: 'MISSING' })
+      if (book.state === 'UNREADABLE') {
+        return error(409, 'BOOK_OPEN_FAILED', { problem: 'UNREADABLE' })
       }
       fake.books.forEach((b) => (b.state = b === book ? 'OPEN' : 'CLOSED'))
       fake.current = opened
@@ -215,13 +215,13 @@ describe('a window with several books on the server', () => {
 
   it('opens a book in standalone before it shows it, and stays on the list if that fails', async () => {
     server.oneAtATime = true
-    server.books = [book('a', 'CLOSED'), book('b', 'MISSING')]
+    server.books = [book('a', 'CLOSED'), book('b', 'UNREADABLE')]
     mount()
     await userEvent.click(
       within(await row('CANARY_NAME_b')).getByRole('button', { name: /^Open / }),
     )
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be opened')
-    expect(screen.getByText('Its file is missing')).toBeInTheDocument()
+    expect(screen.getByText('Its file cannot be read')).toBeInTheDocument()
 
     await userEvent.click(
       within(await row('CANARY_NAME_a')).getByRole('button', { name: /^Open / }),

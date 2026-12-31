@@ -638,7 +638,17 @@
     "STATEMENT_NOT_BALANCED": "The difference is not zero.",
     "STATEMENT_NOT_LATEST": "Only the latest finished statement can be undone.",
     "STATEMENT_TXN_NOT_LISTED": "That transaction can no longer be ticked for this statement.",
-    "STATEMENT_ENTRY_LOCKED": "{{field}} was changed in the register since it was entered, so change it there."
+    "STATEMENT_ENTRY_LOCKED": "{{field}} was changed in the register since it was entered, so change it there.",
+    "FILE_DIALOG_OPEN": "A window to choose a file or folder is open already. Close it first: it may be behind this one.",
+    "FILE_DIALOG_FAILED": "The window to choose a file or folder could not be shown.",
+    "FILE_CHOICE_GONE": "Your choice is not known any more. Choose again.",
+    "BOOK_FILE_NOT_A_BOOK": "This file is not a book made with this app, or it is damaged. It was not changed.",
+    "BOOK_FILE_NO_KEYS": "This is either not a book, or an encrypted book without its key file.",
+    "BOOK_FILE_IN_USE": "Another app has this book open. Close it there, then try again.",
+    "BOOK_FILE_UNREADABLE": "This file could not be opened. Check that you may read and change it and its folder, and that the app is up to date.",
+    "BOOK_FILE_LISTED": "This file is another book in your list. Open that one instead.",
+    "PLACE_RESERVED": "The app cannot keep a book there: it uses that place itself, or may delete what is in it. Choose another folder, or first copy the file elsewhere under another name.",
+    "FOLDER_NOT_WRITABLE": "The app cannot write in this folder. Choose another."
   },
   "settings": {
     "title": "Settings",
@@ -1214,7 +1224,11 @@
         "NOT_SERVED": "Outside the server's data folder, so the server does not open it",
         "NOT_MADE": "Not made yet"
       },
-      "noneLeft": "There is no book in the list. You can make one."
+      "noneLeft": "There is no book in the list. You can make one.",
+      "find": "Find…",
+      "findNamed": "Find {{name}}",
+      "file": "Open a book file…",
+      "fileIntro": "A book that is somewhere else on this computer, such as on a USB drive, can be opened where it is. It then stays in this list."
     },
     "menu": {
       "named": "Book: {{name}}",
@@ -1281,7 +1295,13 @@
       "lastGroup": "To confirm you have saved it, type the key's last group of four characters",
       "finish": "Make the book",
       "back": "Choose another password",
-      "restoreIntro": "Do you have a backup of a book made with this app? Restore it, on this computer or a new one."
+      "restoreIntro": "Do you have a backup of a book made with this app? Restore it, on this computer or a new one.",
+      "fileIntro": "Do you already have a book made with this app, on this computer or on a drive? Open it where it is.",
+      "missingIntro": "Your book's file is not where it was. If you have moved it, find it. Otherwise you can make a new book here.",
+      "find": "Find my book…",
+      "inAppFolder": "Your new book will be kept in the app's own folder on this computer.",
+      "inFolder": "Your new book will be kept in {{folder}}",
+      "anotherFolder": "Keep it in another folder…"
     },
     "new": {
       "title": "Name your book",
@@ -1470,6 +1490,29 @@
       "title": "Remove {{name}} from the list?",
       "body": "Its files stay where they are. The book is closed and no longer listed.",
       "submit": "Remove from list"
+    },
+    "choose": {
+      "fileTitle": "Open a book file",
+      "findTitle": "Find {{name}}",
+      "folderTitle": "Choose a folder for the book",
+      "fileHint": "Choose the book's file in the window that has opened. It may be behind this one.",
+      "folderHint": "Choose the folder in the window that has opened. It may be behind this one. The book gets a folder of its own in it.",
+      "waiting": "Waiting for your choice",
+      "stop": "Stop choosing",
+      "close": "Close",
+      "folder": "Folder: {{folder}}",
+      "riskTitle": "Keep a book there?",
+      "network": "This folder is on a network drive. A book in use there can be damaged, by a dropped connection or when it is opened on two computers.",
+      "synced": "This folder seems to be synced by a cloud service. A book in use there can be damaged, as the service copies its files while they change.",
+      "riskAdvice": "It is safer to keep the book in a folder that is only on this computer, and to save backups of it there instead.",
+      "useAnyway": "Use it anyway",
+      "another": "Choose another",
+      "opening": "Opening",
+      "again": "Try again",
+      "failedTitle": "That did not work",
+      "noKeysTitle": "The key file is missing",
+      "noKeys": "This is either not a book, or an encrypted book without its key file. The key file has the book's name with .keys at the end, and belongs in the same folder: if you have it, copy it there and choose the book again. Without it, only the recovery key opens the book.",
+      "withRecoveryKey": "I have the recovery key"
     }
   },
   "unsaved": {

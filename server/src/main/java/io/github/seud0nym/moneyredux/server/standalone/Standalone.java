@@ -85,6 +85,13 @@ public final class Standalone {
      * Puts the open windows under the app's own taskbar icon; again on one already there: no-op.
      */
     default void labelWindows() throws IOException {}
+
+    /** The system's dialog for a file or a folder; one that always fails if there is none. */
+    default FileDialog fileDialog() {
+      return _ -> {
+        throw new IOException();
+      };
+    }
   }
 
   /**
@@ -390,6 +397,7 @@ public final class Standalone {
             // A launch in the shutdown grace finds the book as the last window left it (D18.4).
             () -> windows.open() == 0 && books.isUnlockedEncrypted(),
             windows::openWindows);
+    books.askWith(opener.fileDialog());
     try {
       Javalin app =
           ServerApp.create(config, log, windows, guard, books, Clock.systemDefaultZone(), extra);

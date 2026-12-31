@@ -64,7 +64,7 @@ public final class BookFiles {
     } catch (IOException e) {
       throw new BookException(BookException.Reason.OPEN_FAILED, e);
     }
-    if (!Files.isRegularFile(keyFilePathFor(bookFile))) {
+    if (!hasKeyFile(bookFile)) {
       return false;
     }
     try {
@@ -74,6 +74,29 @@ public final class BookFiles {
       // Logged by KeyFile with its reason.
       return false;
     }
+  }
+
+  /**
+   * Whether the app or SQLite may itself delete or replace a file named like this beside a book: a
+   * replaced book that a restore kept, or an unfinished copy, which may hold a whole book all the
+   * same; or a book's log, key file or lock file, which is none.
+   */
+  public static boolean isPassing(String name) {
+    return PASSING.test(name) || Book.isTemporaryName(name);
+  }
+
+  private static final Predicate<String> PASSING =
+      Pattern.compile(
+              ".+(\\.replaced-"
+                  + KeptBook.STAMP_PATTERN
+                  + "|\\.rekey|\\.kept\\.tmp|-wal|-shm|-journal|\\.keys(\\..*)?|\\.in-use)")
+          .asMatchPredicate();
+
+  /**
+   * Whether the book has a key file, whose content is not looked at. The file is only looked for.
+   */
+  public static boolean hasKeyFile(Path bookFile) {
+    return Files.isRegularFile(keyFilePathFor(bookFile));
   }
 
   /**

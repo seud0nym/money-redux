@@ -89,9 +89,9 @@ setting.
 ### The list of books
 
 Decision: `docs/architecture.md`, Several books. Code: `BookList`, `Books`, `BooksHandler`. In the web app, the book menu
-in the header leads to the list, to a new book and to closing the one in use. There is no screen yet to rename a book or
-to delete one, only the routes below. A book is in the list because it was made with them, was the
-one `book-file` named at some start, or was found in `books/` when the list was made again.
+in the header leads to the list, to a new book and to closing the one in use. A book is in the list because it was made
+or, in standalone, opened from its file with the routes below, was the one `book-file` named at some start, or was found
+in `books/` when the list was made again.
 
 - **A server opens every book in the list at start**, if it is in the data folder or `book-file` names it. The encrypted
   ones start locked, unless the machine key opens them. One that cannot be opened is listed with its problem
@@ -121,8 +121,9 @@ one `book-file` named at some start, or was found in `books/` when the list was 
   On a server nobody may then open the books until someone types the code in `books-code.txt` (below).
 - `books.file_failed` with `WRITE_FAILED` stops only a start that has to make the file, or that finds one others can read
   and cannot make it private again. Later the app goes on, and writes the file again with the next change.
-- `GET /api/books` gives the id, name and state of each book, on a server of those you may open, never where it is, and
-  which one a new window shows (`current`). The states are `OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING`, `UNREADABLE`, `IN_USE` (another
+- `GET /api/books` gives the id, name and state of each book, on a server of those you may open, and
+  which one a new window shows (`current`). It does not say where a book is, but for one thing: in standalone, `folder` is
+  the folder of a book outside the data folder, and `newBookFolder` that of a book still to be made there. The states are `OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING`, `UNREADABLE`, `IN_USE` (another
   app has it), `NOT_SERVED` (on a server: outside the data folder) and `NOT_MADE` (setup makes it).
 
 ### Making another book, and renaming one
@@ -146,6 +147,38 @@ one `book-file` named at some start, or was found in `books/` when the list was 
   `books-code.txt` is typed.
 - **`PUT /api/book/name`** with `{"name": …}` renames the open book, for anyone who may open it, with the rules of setup:
   not blank, at most 100 characters.
+
+### A book anywhere on the PC (standalone)
+
+Code: `FileChoices`, `ChosenBooksHandler`, and in `standalone/` `FileDialog` and `PlaceRisks`. A server has none of these
+routes (404 `NOT_FOUND`).
+
+- **`POST /api/file-choices`** with `{"kind": "BOOK"}` or `"FOLDER"` has the app show the system's dialog on this PC, and
+  answers 201 at once with an `id` and the state `ASKING`. `GET /api/file-choices/{id}` then says what became of it:
+  `CHOSEN`, with the `folder` and, if the app can tell that it is a bad place for a book, a `risk` (`NETWORK` or
+  `SYNCED`); `CANCELLED`; or `FAILED` (`window.file_dialog_failed` in the log). The path stays in the server. One dialog
+  is open at a time (409 `FILE_DIALOG_OPEN`); `POST /api/file-choices/{id}/cancel` closes it, as does a stop of the app.
+- **`POST /api/books/from-file`** with `{"choice": "<id>"}` opens the book whose file was chosen, where it is, puts it on
+  the list (`books.file_added`) and closes the one that was open. One on the list already is just opened.
+- **`POST /api/books/in-folder`** begins another book, as `POST /api/books` does, in a new folder `Money Redux` (or
+  `Money Redux 2`, and so on) in the folder chosen.
+- **`POST /api/books/{id}/found`** opens a missing book of the list from the file chosen (`books.found`).
+- **The list is written first:** if `books.json` cannot say for sure where the book is, opening and finding one answer
+  500 `INTERNAL_ERROR` (`books.file_failed`). Nothing has changed then, and the same choice can be sent again.
+- **What is refused,** with 409 and nothing changed: a file that is no book, such as a Microsoft Money file, or is damaged (`BOOK_FILE_NOT_A_BOOK`), that
+  another app has open (`BOOK_FILE_IN_USE`) or that cannot be opened (`BOOK_FILE_UNREADABLE`; `book.failed` has the
+  reason); one that may be an encrypted book but has no `.keys` file beside it (`BOOK_FILE_NO_KEYS`; send
+  `"withoutKeyFile": true` to go on, and unlock it with its recovery key); a folder that cannot be written in
+  (`FOLDER_NOT_WRITABLE`); and a place that the app, or uninstalling it, may delete, or a file that only goes
+  with a book, such as its log (`PLACE_RESERVED`). To open a
+  `.replaced-` copy that a restore kept, first copy it, with its `.keys` file, under another name.
+- **A book still being made there** is noted in `books.json` as `making`, with its place, so that the next start can delete
+  what an interrupted setup left. Its `setup-unfinished` file holds the same id: a start deletes or lists nothing there
+  without it. The note stays while the drive is not there; `chosen` tells whether it is. An older version of the app does
+  not start with a list that has such a note: start this version once more with the drive connected, which drops it.
+- **The risks** are told by what the system says of the drive (and, on Windows, of the folder: the Cloud Files API), by the
+  names of the usual sync folders, and by the files some services keep in theirs. None found does not mean that there is
+  none.
 
 ### Deleting a book, and taking one off the list
 
@@ -527,6 +560,9 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   Linux and macOS a second launch opens another window, as before.
 - **A second window on purpose.** `--new-window=true` (or the variable or property) opens another window on the running
   server. There is nothing in the app for it.
+- **File dialog (issue #617).** The server shows it, not the page. On Windows it belongs to the topmost app window, found
+  as above: it stays in front of it, and that window takes no input until it is closed, which a stop of the app does. On
+  Linux and macOS it is Java's own, and needs a Java with `java.desktop` and a screen; without, it answers `FAILED`.
 - **Taskbar identity (installed app on Windows).** Edge gives an app window an AppUserModelID of its own, and so its own
   taskbar icon. The installer sets the id `MoneyRedux.MoneyRedux` on the Start menu and desktop shortcuts
   (`build-installer.ps1`, through the MSI's `MsiShortcutProperty` table, as `jpackage` has no option for it), and the
@@ -622,6 +658,11 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
    with the window minimised, and the Start menu entry with it behind another window: the window comes forward each
    time. Close it and click the icon again within 15 s: a window opens. CI checks the same on a Windows Server runner
    (`.github/scripts/smoke-window.ps1`), except for the pinned icon itself.
+8. On Windows with the installed app (issue #617), with a backup of your book made first: in the list of books, choose
+   *Open a book file*. The dialog is in front of the app's window, which takes no clicks behind it. Cancel it, and the
+   window works again. Make a new book with *Keep it in another folder* on a USB drive, close the app, take the drive out
+   and start again: the list shows the book as missing, with its folder. Put the drive back: it opens. Choose a folder
+   in OneDrive, and one on a mapped network drive if you have one: the app warns, and lets you go back.
 
 Record only pass or fail and the OS in the table below. Do not paste `icacls` output or paths there, in an issue or in
 chat: they show account names.

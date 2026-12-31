@@ -263,7 +263,8 @@ books in it, with requests and windows that name theirs (issue #612: `Books`, `S
 making another and renaming one (issue #614: `Books`, `UnfinishedBook`, `BooksHandler`), and the screens to open, switch,
 close and make one (issue #618: `BookMenu`, `BooksPage`, `WhichBook` in `web/src/book`), and deleting one or taking it off
 the list (issue #615: `Books`, `BookFiles`), and the screens to rename, delete and take one off the list (issue #619:
-`BookActions` in `web/src/book`). Not built yet: several
+`BookActions` in `web/src/book`), and opening or making a book anywhere on the PC in standalone (issue #617:
+`FileChoices`, `ChosenBooksHandler`, `standalone/FileDialog`; `ChosenPlace` in `web/src/book`). Not built yet: several
 machine keys. In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 
@@ -296,6 +297,23 @@ open at once: each person picks their own, and each book lists who may open it.
   to backups instead. A book can be taken off the list, which leaves its files alone. The list notes it if that is the
   book at the default place, which every start would else take in again; a start whose `book-file` setting names a book
   always lists it.
+  - **The dialog is the app's own, the page only waits.** On Windows it is the system's (`IFileOpenDialog`, called through
+    Java's foreign function interface, so the installer needs no further module), and it belongs to the app's Edge window:
+    it is in front of it, and that takes no input meanwhile. On Linux and macOS it is Java's (`JFileChooser`), on top of
+    the other windows. It may stay open for longer than a request, so `POST /api/file-choices` answers at once, and the
+    page asks again until the user has chosen. A folder browser in the page was the alternative, had this not worked: it
+    would show the user's folders to any request that has the token.
+  - **The path stays in the server.** A page gets an id for the choice, and the folder, to show it; opening or making the
+    book names the id. So a page can only have the app open what the user picked in the dialog. The list shows the folder of
+    a book outside the data folder, never a file's name. A server has none of these routes.
+  - **A file is looked at before anything is written.** It must be a book of this app, not in use by another app; one that
+    is encrypted, or cannot be told from one, needs its key file beside it, unless the user says they have the recovery key.
+    A file that the app may itself delete is refused (`PLACE_RESERVED`): its own files in the data folder, a `.replaced-`
+    copy, which the next restore deletes, what an unfinished setup left, and anything in the installed app's folder.
+  - **A new book gets a folder of its own**, `Money Redux`, in the folder chosen, as a book is several files and setup
+    deletes what it did not finish. On Windows it has the permissions of the folder chosen; elsewhere it is the user's only.
+  - **A missing book** is shown with the folder it was in. It can be looked for, and then keeps its id and its place in the
+    list, or be taken off.
 - **The first start with this feature** makes `books.json` with the existing book in it, where it is, and the folder
   `books/`. On a server
   everyone with an account may open it. OIDC sign-ins already in the book are added when it is first open, as the server
@@ -385,6 +403,16 @@ open at once: each person picks their own, and each book lists who may open it.
   - The file is renamed `setup-finished` just before the write that finishes the book, which fails if that cannot be
     done, so a finished book is never taken for an unfinished one. A crash between the two leaves no book, except that an
     encrypted one, which cannot be looked into, is kept and listed; opened, it asks for its name.
+  - A start looks for these files in `books/` only. A book being made in a folder the user chose is therefore noted in
+    `books.json` (`making`) before its folder is made, and until the book is listed or given up. Nothing is made if the
+    note may not outlast a power cut.
+  - **Whatever is at that place later may be something else,** such as another drive's. The file in the folder therefore
+    holds the note's id, and without it nothing there is deleted or listed. A book that can be seen to have its name is
+    never deleted, whatever the file says.
+  - A start that finds no folder there drops the note only if the folder the user chose is still the same one, told by
+    its inode, or on Windows by the drive's serial number. Otherwise the drive may only not be there now, and the note
+    stays for a later start. That of a drive that never comes back stays for good: this version does nothing with it, and
+    only an older one minds.
   - That file is deleted once the list with the book is on disk. If the list cannot be written, the next start adds the
     book. On a server nobody is on its list then: whoever has the code from the data folder opens it, as after a lost
     list.

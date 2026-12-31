@@ -94,8 +94,11 @@ public final class AppWindow implements Standalone.WindowOpener {
   /** The app window's title ({@code app.name} in the web app's en.json), and the app's name. */
   static final String TITLE = "Money Redux";
 
+  /** The folder in the data folder for the browsers' profiles. */
+  public static final String PROFILES_DIR = "browser";
+
   /** Set by the installed app's launcher (jpackage) to its own path; unset for the plain jar. */
-  private static final String LAUNCHER_PROPERTY = "jpackage.app-path";
+  public static final String LAUNCHER_PROPERTY = "jpackage.app-path";
 
   private final Path profilesDir;
   private final List<String> bookFlags;
@@ -171,6 +174,35 @@ public final class AppWindow implements Standalone.WindowOpener {
             profileOf(Browser.EDGE, profilesDir),
             new WindowsDesktop.Identity(
                 APP_ID, commandLine(launcher, bookFlags), launcher + ",0", TITLE));
+  }
+
+  /** On Windows the system's, in front of the app's window; elsewhere Java's. */
+  @Override
+  public FileDialog fileDialog() {
+    if (!onWindows()) {
+      return new SwingFileDialog();
+    }
+    // Made when it is first needed: a system it does not work on fails then, not at the start.
+    return new FileDialog() {
+      private volatile WindowsFileDialog made;
+
+      @Override
+      public Path ask(Kind kind) throws IOException {
+        if (made == null) {
+          made =
+              new WindowsFileDialog(
+                  () -> desktop().topmost(profileOf(Browser.EDGE, profilesDir), TITLE));
+        }
+        return made.ask(kind);
+      }
+
+      @Override
+      public void dismiss() {
+        if (made != null) {
+          made.dismiss();
+        }
+      }
+    };
   }
 
   /**

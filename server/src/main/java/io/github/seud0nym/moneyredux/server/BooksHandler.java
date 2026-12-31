@@ -28,7 +28,8 @@ import java.util.Set;
  * {@code GET /api/books}: the list of books (docs/architecture.md, Several books), in whatever
  * state they are, on a server only those that whoever is signed in may open; beginning another and
  * renaming one; closing one; deleting one; and standalone's opening of one and taking it off the
- * list. Never a path or a file name.
+ * list. Never a path or a file name, but for the folder of a book that the user keeps outside the
+ * data folder, in standalone's list ({@link ChosenBooksHandler}).
  */
 final class BooksHandler {
 
@@ -94,6 +95,7 @@ final class BooksHandler {
     Books books = ctx.appData(ServerApp.BOOKS);
     String person = SignIn.person(ctx);
     Map<String, ServedBook> unlisted = new LinkedHashMap<>();
+    String newBookFolder = null;
     for (ServedBook b : books.all()) {
       if (!books.isOpenTo(b, person)) {
         continue;
@@ -104,22 +106,40 @@ final class BooksHandler {
       if (!b.isUnfinished()) {
         unlisted.put(b.id(), b);
       }
+      if (books.isStandalone()
+          && b.holderOrNull() != null
+          && !books.list().isListed(b.id())
+          && !books.list().isInDataFolder(b.file())) {
+        newBookFolder = b.file().toAbsolutePath().getParent().toString();
+      }
     }
     List<ListedBook> out = new ArrayList<>();
     for (BookList.Listed b : books.list().books()) {
       if (person != null && !books.list().mayOpen(b.id(), person)) {
         continue;
       }
-      out.add(new ListedBook(b.id(), b.name(), stateOf(unlisted.remove(b.id()))));
+      // On a server the folder is the operator's, not to be told to everyone.
+      Path folder = books.isStandalone() ? b.folder() : null;
+      out.add(
+          new ListedBook(
+              b.id(),
+              b.name(),
+              stateOf(unlisted.remove(b.id())),
+              folder == null ? null : folder.toString()));
     }
     // What is left has no book yet.
-    unlisted.keySet().forEach(id -> out.add(new ListedBook(id, null, ListedBookState.NOT_MADE)));
+    for (ServedBook b : unlisted.values()) {
+      if (!books.isVacant(b)) {
+        out.add(new ListedBook(b.id(), null, ListedBookState.NOT_MADE, null));
+      }
+    }
     ctx.json(
         new ListedBooks(
             out,
             books.current(ctx),
             books.isStandalone(),
-            signIn != null && signIn.booksCodeNeeded()));
+            signIn != null && signIn.booksCodeNeeded(),
+            newBookFolder));
   }
 
   @OpenApi(

@@ -182,16 +182,20 @@ async function fetchBookState(onBookGone?: () => void) {
   throw failure
 }
 
-type BookList = {
+export type BookList = {
   books: BookItem[]
   /** The book a new window shows; none if it shows the list. */
   current?: string | null
   /** Whether opening a book closes the one that is open: standalone. */
   oneAtATime: boolean
   codeNeeded?: boolean
+  /** Where the book still to be made will be, if that is not in the app's own folder. */
+  newBookFolder?: string | null
 }
 export type BookItem = {
   id: string
+  /** Where it is, if that is not in the app's own folder: standalone. */
+  folder?: string | null
   name?: string | null
   state: NonNullable<components['schemas']['ListedBook']['state']>
 }
@@ -386,6 +390,117 @@ export function useAddBook() {
     mutationFn: async () => {
       const { data, error } = await api.POST('/api/books')
       if (error || !data?.id) throw apiError(error)
+      void navigate('/', { replace: true })
+      turnToBook(data.id, true)
+    },
+    onError: () => client.invalidateQueries({ queryKey: BOOKS_KEY }),
+  })
+}
+
+/** What the user is asked for a file or folder for: to open a book, to find one, or to make one. */
+export type PlaceWanted =
+  { what: 'open' } | { what: 'find'; book: Pick<BookItem, 'id' | 'name'> } | { what: 'make' }
+
+export type FileChoice = {
+  id: string
+  state: NonNullable<components['schemas']['FileChoice']['state']>
+  folder?: string | null
+  risk?: components['schemas']['FileChoice']['risk'] | null
+}
+
+/** How often the app is asked whether the user has chosen: the dialog may stay open for long. */
+const CHOICE_REFRESH_MS = 500
+
+/**
+ * Standalone: has the app show the system's dialog, and waits for what the user does there. The app
+ * keeps the path, and gives the folder to show. Once the signal is aborted, it closes the dialog, as
+ * if the user had cancelled it there.
+ */
+export function useChoosePlace() {
+  return useMutation({
+    ...ALWAYS,
+    mutationFn: async ({
+      wanted,
+      signal,
+    }: {
+      wanted: PlaceWanted
+      signal: AbortSignal
+    }): Promise<FileChoice> => {
+      const { data, error } = await api.POST('/api/file-choices', {
+        body: { kind: wanted.what === 'make' ? 'FOLDER' : 'BOOK' },
+      })
+      if (error || !data?.id) throw apiError(error)
+      const id = data.id
+      const params = { path: { id } }
+      const cancel = () => api.POST('/api/file-choices/{id}/cancel', { params })
+      let choice = data as FileChoice
+      while (choice.state === 'ASKING') {
+        await pause(CHOICE_REFRESH_MS, signal)
+        if (signal.aborted) {
+          const { error } = await cancel()
+          if (error) throw apiError(error)
+          return { ...choice, state: 'CANCELLED' }
+        }
+        try {
+          const answer = await api.GET('/api/file-choices/{id}', { params })
+          if (answer.error || !answer.data) throw apiError(answer.error)
+          choice = answer.data as FileChoice
+        } catch (e) {
+          // Nobody would wait for the dialog any more, and no other could be shown beside it. This
+          // may fail for the same reason, which is what the user is told.
+          await cancel().catch(() => undefined)
+          throw e
+        }
+      }
+      if (choice.state === 'FAILED') throw new ApiError('FILE_DIALOG_FAILED')
+      return choice
+    },
+  })
+}
+
+/** Waits this long, or until the signal is aborted. */
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done)
+  })
+}
+
+/**
+ * Standalone: opens, finds or begins a book at the place the user chose, in place of the open book,
+ * and shows it.
+ */
+export function useChosenPlace() {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    ...ALWAYS,
+    mutationFn: async ({
+      wanted,
+      choice,
+      withoutKeyFile,
+    }: {
+      wanted: PlaceWanted
+      choice: string
+      withoutKeyFile?: boolean
+    }) => {
+      const send = () => {
+        if (wanted.what === 'make') return api.POST('/api/books/in-folder', { body: { choice } })
+        const body = { choice, withoutKeyFile }
+        if (wanted.what === 'open') return api.POST('/api/books/from-file', { body })
+        const params = { path: { id: wanted.book.id } }
+        return api.POST('/api/books/{id}/found', { params, body })
+      }
+      const { data, error } = await send()
+      if (error || !data?.id) throw apiError(error)
+      // Here and not in a callback: the server has closed the other book's windows by now, and the
+      // screen that asked may be gone.
       void navigate('/', { replace: true })
       turnToBook(data.id, true)
     },

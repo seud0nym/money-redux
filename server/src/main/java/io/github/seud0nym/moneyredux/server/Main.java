@@ -31,6 +31,7 @@ public final class Main {
 
   public static void main(String[] args) {
     Log.silenceLibraryLogging();
+    logUncaught(Log.consoleOnly(System.err)); // lint-allow-console
 
     if (args.length == 1 && args[0].equals("--version")) {
       BuildInfo build;
@@ -87,6 +88,8 @@ public final class Main {
       return;
     }
 
+    logUncaught(log);
+
     try {
       DataFolder.prepareCrashFolder(config.dataDir());
     } catch (IOException | RuntimeException e) {
@@ -98,8 +101,16 @@ public final class Main {
       runServer(config, log);
     } else {
       runStandalone(
-          config, log, new AppWindow(config.dataDir().resolve("browser"), config.bookFlags()));
+          config,
+          log,
+          new AppWindow(config.dataDir().resolve(AppWindow.PROFILES_DIR), config.bookFlags()));
     }
+  }
+
+  /** Else Java prints what ends a thread, with its message, which can hold the user's data. */
+  static void logUncaught(Log log) {
+    Thread.setDefaultUncaughtExceptionHandler(
+        (_, e) -> log.event(Code.SERVER_THREAD_FAILED).with(Field.EXCEPTION, e).emit());
   }
 
   /**

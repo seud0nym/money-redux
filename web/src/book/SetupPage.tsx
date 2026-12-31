@@ -12,14 +12,18 @@ import {
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { shownBook } from '../api/whichBook'
 import { ImportPage } from '../importer/ImportPage'
 import { useImportInfo } from '../importer/useImport'
 import { RestoreBackup } from './BackupSettings'
+import { useChosenBook } from './ChosenPlace'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import {
+  type BookList,
   Secret,
   STRONG_PASSWORD_LENGTH,
   useBeginSetup,
+  useBooks,
   useFinishSetup,
   useSecretsBlocked,
   useSetupPlain,
@@ -125,6 +129,7 @@ function ChoosePassword({
   }
 
   const err = begin.error ?? plain.error
+  const busy = begin.isPending || plain.isPending
   if (blocked) {
     // In server mode over plain HTTP from the LAN, neither a password nor "no password" is taken
     // over this connection: the choice is made over HTTPS or on the server itself.
@@ -162,6 +167,7 @@ function ChoosePassword({
               {t('book.backup.restoreTitle')}
             </Button>
           </Stack>
+          <Place disabled={busy} />
           {err && (
             <Alert color="red" role="alert">
               {errorText(t, err)}
@@ -219,6 +225,70 @@ function ChoosePassword({
           </Group>
         </Stack>
       </Modal>
+    </>
+  )
+}
+
+/**
+ * Standalone: where the new book will be, with the way to keep it somewhere else, and to open one
+ * there is already. On a server the app has the only place for books.
+ */
+function Place({ disabled }: { disabled: boolean }) {
+  const { data } = useBooks()
+  return data?.oneAtATime ? <PlaceChoice books={data} disabled={disabled} /> : null
+}
+
+function PlaceChoice({ books, disabled }: { books: BookList; disabled: boolean }) {
+  const { t } = useTranslation()
+  const [choose, dialog] = useChosenBook()
+  // The book at the default place, listed before, whose file is gone: setup would make another.
+  const missing = books.books.find((b) => b.id === shownBook() && b.state === 'MISSING')
+  const folder = books.newBookFolder ?? missing?.folder
+  // With other books this one can be given up, and the list has a button for it.
+  const first = books.books.every((b) => b.state === 'NOT_MADE')
+  return (
+    <>
+      {missing ? (
+        <Stack gap="xs">
+          <Text>{t('book.setup.missingIntro')}</Text>
+          <Button
+            variant="default"
+            w="fit-content"
+            disabled={disabled}
+            onClick={() => choose({ what: 'find', book: missing })}
+          >
+            {t('book.setup.find')}
+          </Button>
+        </Stack>
+      ) : (
+        first && (
+          <Stack gap="xs">
+            <Text>{t('book.setup.fileIntro')}</Text>
+            <Button
+              variant="default"
+              w="fit-content"
+              disabled={disabled}
+              onClick={() => choose({ what: 'open' })}
+            >
+              {t('book.list.file')}
+            </Button>
+          </Stack>
+        )
+      )}
+      <Stack gap="xs">
+        <Text style={{ overflowWrap: 'anywhere' }}>
+          {folder ? t('book.setup.inFolder', { folder }) : t('book.setup.inAppFolder')}
+        </Text>
+        <Button
+          variant="default"
+          w="fit-content"
+          disabled={disabled}
+          onClick={() => choose({ what: 'make' })}
+        >
+          {t('book.setup.anotherFolder')}
+        </Button>
+      </Stack>
+      {dialog}
     </>
   )
 }

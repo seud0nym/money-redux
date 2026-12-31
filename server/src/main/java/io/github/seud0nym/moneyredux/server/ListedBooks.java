@@ -12,9 +12,19 @@ import java.util.List;
  *     request. A server has every book it can open open
  * @param codeNeeded on a server: some book has nobody who may open it, as after the list of books
  *     was lost, and waits for the code in the server's data folder ({@link BookPeopleHandler})
+ * @param newBookFolder standalone: the folder where the book that is still to be made will be, if
+ *     the user chose where; else null
  */
 public record ListedBooks(
     List<ListedBook> books,
     @OpenApiNullable String current,
     boolean oneAtATime,
-    boolean codeNeeded) {}
+    boolean codeNeeded,
+    @OpenApiNullable String newBookFolder) {
+
+  @Override
+  public String toString() {
+    // As ListedBook.
+    return "ListedBooks[]";
+  }
+}

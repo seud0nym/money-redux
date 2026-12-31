@@ -57,6 +57,7 @@ import org.jooq.impl.DSL;
  *  "lastUsed":{"<app_user.subject>":"<a book's id>"},
  *  "oidcPeople":{"OIDC:<sub>":"<name>"},
  *  "deleting":[{"id":"<uid>","place":"books/<uid>/book.sqlite"}],
+ *  "making":[{"id":"<uid>","place":"/home/me/Books/Money Redux/book.sqlite"}],
  *  "defaultBookOff":true}
  * }</pre>
  *
@@ -71,8 +72,10 @@ import org.jooq.impl.DSL;
  * {@code takenOff} then has those of them who were taken off its list meanwhile.
  *
  * <p>{@code deleting} is there while a book is being deleted: it is in no list any more, and a
- * start deletes what is left of its files. {@code defaultBookOff} is there once the user has taken
- * the book at the default place off the list, where every start would find it again.
+ * start deletes what is left of its files. {@code making} is there while a book is being made in a
+ * folder that the user chose, where a start would not look for what a setup left ({@link
+ * UnfinishedBook}). {@code defaultBookOff} is there once the user has taken the book at the default
+ * place off the list, where every start would find it again.
  *
  * <p>A book's name is left out until it is known: an encrypted book's is read when it is opened. A
  * place inside the data folder is relative to it, so that the folder can be moved; any other is
@@ -122,11 +125,23 @@ final class BookList {
       List<Entry> books,
       Map<String, String> lastUsed,
       Map<String, String> oidcPeople,
-      List<Deleting> deleting,
+      List<Noted> deleting,
+      List<Noted> making,
       @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean defaultBookOff) {}
 
-  /** A book that is being deleted. */
-  private record Deleting(String id, String place) {}
+  /**
+   * A book that is in no list, as it is being deleted or made.
+   *
+   * @param chosen what tells the folder the user chose for a book being made from another at its
+   *     place ({@link #identityOf}); else null
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private record Noted(String id, String place, String chosen) {
+    @Override
+    public String toString() {
+      return "Noted[]"; // Never a place in a log or an error, even by accident.
+    }
+  }
 
   /**
    * @param people null exactly while the list keeps none
@@ -140,6 +155,15 @@ final class BookList {
       List<String> people,
       @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean addSignIns,
       List<String> takenOff) {
+
+    @Override
+    public String toString() {
+      return "Entry[]"; // As Noted.
+    }
+
+    Entry at(String now) {
+      return new Entry(id, name, now, people, addSignIns, takenOff);
+    }
 
     Entry named(String now) {
       return new Entry(id, now, place, people, addSignIns, takenOff);
@@ -157,8 +181,17 @@ final class BookList {
     }
   }
 
-  /** A book of the list, with its file, which no answer may hold. */
-  record Listed(String id, String name, Path file) {}
+  /**
+   * A book of the list, with its file, whose name no answer may hold.
+   *
+   * @param folder the file's folder if that is outside the data folder; else null
+   */
+  record Listed(String id, String name, Path file, Path folder) {
+    @Override
+    public String toString() {
+      return "Listed[]"; // As Noted.
+    }
+  }
 
   private final Path dataDir;
   private final Path file;
@@ -180,7 +213,13 @@ final class BookList {
   private Map<String, String> oidcPeople;
 
   /** By id: the books being deleted, or whose files could not all be. */
-  private final Map<String, Deleting> deleting = new LinkedHashMap<>();
+  private final Map<String, Noted> deleting = new LinkedHashMap<>();
+
+  /** By id: the books being made in folders that the user chose. */
+  private final Map<String, Noted> making = new LinkedHashMap<>();
+
+  /** The files of the books taken in from {@link #making} by this start. */
+  private final List<Path> takenIn = new ArrayList<>();
 
   /**
    * The books that left the list since the start. Whoever served one can still tell of a change to
@@ -220,6 +259,9 @@ final class BookList {
       if (content.deleting() != null) {
         content.deleting().forEach(d -> deleting.put(d.id(), d));
       }
+      if (content.making() != null) {
+        content.making().forEach(m -> making.put(m.id(), m));
+      }
       defaultBookOff = content.defaultBookOff();
     }
   }
@@ -246,12 +288,12 @@ final class BookList {
   }
 
   /**
-   * At start, before any book is opened: finishes the deletions that were not. Takes in the book
-   * that {@code book-file} names, if it is there, and, if there was no file, every book in {@link
-   * #FOLDER}: that folder's being there means that the file was lost, and with it who might open
-   * them: nobody may until they are put on the lists again. Nor may anyone open a book added to a
-   * list that keeps people. A book that was finished when the list could not be written is added
-   * too. The list is not written yet.
+   * At start, before any book is opened: finishes the deletions that were not, and deletes what
+   * setups left in folders the user chose. Takes in the book that {@code book-file} names, if it is
+   * there, and, if there was no file, every book in {@link #FOLDER}: that folder's being there
+   * means that the file was lost, and with it who might open them: nobody may until they are put on
+   * the lists again. Nor may anyone open a book added to a list that keeps people. A book that was
+   * finished when the list could not be written is added too. The list is not written yet.
    *
    * @param bookFile the file that {@code book-file} names, whether or not it exists
    * @param isSet whether that is a setting: a book the user has taken off the list is taken in
@@ -269,6 +311,7 @@ final class BookList {
         oidcPeople = new LinkedHashMap<>();
       }
       finishDeletions();
+      finishMakings();
       if (defaultBookOff && (isSet && isDefault(bookFile) || Files.notExists(defaultBook()))) {
         defaultBookOff = false;
         unsaved = true;
@@ -322,6 +365,9 @@ final class BookList {
         makeFolder(folder);
       }
       if (!unsaved) {
+        // Not before: a later start would no longer find them.
+        takenIn.forEach(this::deleteMarkers);
+        takenIn.clear();
         UnfinishedBook.deleteLeftovers(folder, book -> find(book) != null, log);
       }
     } catch (BookListException e) {
@@ -377,7 +423,15 @@ final class BookList {
 
   /** Every book, in the order added. */
   synchronized List<Listed> books() {
-    return books.values().stream().map(b -> new Listed(b.id(), b.name(), fileOf(b))).toList();
+    return books.values().stream()
+        .map(
+            b -> {
+              Path at = fileOf(b);
+              // One in the data folder has a relative place: nothing is looked up for the list.
+              boolean isOutside = Path.of(b.place()).isAbsolute();
+              return new Listed(b.id(), b.name(), at, isOutside ? at.getParent() : null);
+            })
+        .toList();
   }
 
   /** Where a further book with this id is to be made: in a folder of its own. */
@@ -398,6 +452,160 @@ final class BookList {
       // Its folder is gone. Nothing can be opened there; which side it is on decides what is shown.
       return bookFile.normalize().startsWith(dataDir.normalize());
     }
+  }
+
+  // ---- making a book in a chosen folder, and finding one ----------------------------------------
+
+  /** The name of the folder made for a book in one the user chose; a further one has a number. */
+  static final String CHOSEN_FOLDER = "Money Redux";
+
+  /** Where a further book is to be made in a folder the user chose: in one of its own there. */
+  synchronized Path freePlaceIn(Path chosen) {
+    for (int n = 1; ; n++) {
+      Path folder = chosen.resolve(n == 1 ? CHOSEN_FOLDER : CHOSEN_FOLDER + " " + n);
+      Path file = folder.resolve(Config.DEFAULT_BOOK_FILE);
+      // Not where a book is missing either: it may come back.
+      if (!Files.exists(folder, LinkOption.NOFOLLOW_LINKS)
+          && find(file) == null
+          && !isNoted(deleting, file)
+          && !isNoted(making, file)) {
+        return file;
+      }
+    }
+  }
+
+  /**
+   * Before the first file of a book in a chosen folder: notes where it is, so that the next start
+   * deletes it if its setup does not finish. The note goes when the book is listed, or with {@link
+   * #doneMaking}.
+   *
+   * @throws BookListException the file could not be written, and nothing is changed: already logged
+   */
+  synchronized void startMaking(String id, Path bookFile) {
+    Path chosen = bookFile.toAbsolutePath().getParent().getParent();
+    making.put(id, new Noted(id, placeOf(bookFile), identityOf(chosen)));
+    writeForSure(() -> making.remove(id));
+  }
+
+  /** What the setup had made is gone. A failed write is logged: the next start finds nothing. */
+  synchronized void doneMaking(String id) {
+    if (making.remove(id) != null) {
+      save();
+    }
+  }
+
+  /** At start: takes in the books that were finished, and deletes what is left of the others. */
+  private void finishMakings() {
+    for (Noted m : List.copyOf(making.values())) {
+      Path book = dataDir.resolve(m.place());
+      Path folder = book.getParent();
+      if (find(book) != null) {
+        dropMaking(m);
+      } else if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) {
+        if (m.chosen() != null && m.chosen().equals(identityOf(folder.getParent()))) {
+          // Not begun, or gone already: a start that deleted it stopped before that was written.
+          dropMaking(m);
+        }
+        // Else its drive may only not be there now: the folder it is mounted on stays behind.
+      } else {
+        switch (UnfinishedBook.markOf(folder, m.id())) {
+          // Something else has the place now.
+          case NONE, OTHER -> dropMaking(m);
+          case OURS -> finishMaking(m, book);
+          case UNKNOWN -> {
+            // A later start may be able to tell.
+          }
+        }
+      }
+    }
+  }
+
+  private void finishMaking(Noted m, Path book) {
+    if (UnfinishedBook.isUnfinishedElsewhere(book.getParent(), log)) {
+      if (UnfinishedBook.deleteElsewhere(book, log)) {
+        dropMaking(m);
+      }
+    } else if (Files.isRegularFile(book, LinkOption.NOFOLLOW_LINKS)) {
+      add(m.id(), nameIn(book), book, null);
+      takenIn.add(book);
+      unsaved = true;
+    }
+  }
+
+  /**
+   * What tells a folder from another one that is at the same path at another time, such as that of
+   * another drive, or the one a drive is mounted on: on Windows the volume's serial number,
+   * elsewhere the folder's inode. Null if there is no folder, or it cannot be told.
+   */
+  private static String identityOf(Path folder) {
+    try {
+      Object identity =
+          folder.getFileSystem().supportedFileAttributeViews().contains("unix")
+              ? Files.getAttribute(folder, "unix:ino")
+              : Files.getFileStore(folder).getAttribute("volume:vsn");
+      return String.valueOf(identity);
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private void dropMaking(Noted m) {
+    making.remove(m.id());
+    unsaved = true;
+  }
+
+  private void deleteMarkers(Path book) {
+    try {
+      UnfinishedBook.unmark(book);
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  /** Whether a book at this place is being deleted, or was not finished: the app deletes it. */
+  synchronized boolean isToBeDeleted(Path bookFile) {
+    return isNoted(deleting, bookFile) || isNoted(making, bookFile);
+  }
+
+  private boolean isNoted(Map<String, Noted> books, Path bookFile) {
+    return books.values().stream()
+        .anyMatch(n -> isSame(dataDir.resolve(n.place()), bookFile.toAbsolutePath()));
+  }
+
+  /**
+   * A book is at this place: one that was missing, or else one that the list did not have. That is
+   * on disk before the user is told, who has no other way to find a book lost from the list.
+   *
+   * @return what takes it back, if the book is not opened after all; a failed write is then logged
+   * @throws BookListException the file could not be written, and nothing is changed: already logged
+   */
+  synchronized Runnable putAt(String id, Path bookFile) {
+    Entry before = books.get(id);
+    boolean off = defaultBookOff;
+    if (before == null) {
+      add(id, null, bookFile, null);
+    } else {
+      books.put(id, before.at(placeOf(bookFile)));
+      if (isDefault(bookFile)) {
+        defaultBookOff = false;
+      }
+    }
+    Runnable undo =
+        () -> {
+          if (before == null) {
+            books.remove(id);
+          } else {
+            books.put(id, before);
+          }
+          defaultBookOff = off;
+        };
+    writeForSure(undo);
+    return () -> {
+      synchronized (this) {
+        undo.run();
+        save();
+      }
+    };
   }
 
   // ---- taking a book off, or deleting it --------------------------------------------------------
@@ -435,7 +643,7 @@ final class BookList {
     if (peopleOf(id).stream().anyMatch(p -> !p.equals(person) && !gone.contains(p))) {
       return false;
     }
-    deleting.put(id, new Deleting(id, b.place()));
+    deleting.put(id, new Noted(id, b.place(), null));
     try {
       leave(b);
     } catch (BookListException e) {
@@ -476,7 +684,7 @@ final class BookList {
     if (!deleteRest(dataDir.resolve(deleting.get(id).place()))) {
       return false;
     }
-    Deleting done = deleting.remove(id);
+    Noted done = deleting.remove(id);
     save();
     if (unsaved) {
       // As long as the note may be on disk, no other book is to be made at that place.
@@ -489,7 +697,7 @@ final class BookList {
   /** At start: goes on with the deletions noted; one that fails stays for the next start. */
   private void finishDeletions() {
     int finished = 0;
-    for (Deleting d : List.copyOf(deleting.values())) {
+    for (Noted d : List.copyOf(deleting.values())) {
       Path book = dataDir.resolve(d.place());
       if (deleteAgain(d.id(), book)) {
         deleting.remove(d.id());
@@ -538,15 +746,11 @@ final class BookList {
   }
 
   /**
-   * Whether the user or a deletion that is not finished keeps the book at this place out of the
-   * list, so that it is not to be opened, nor another made there.
+   * Whether the user, or a deletion or a setup that is not finished, keeps the book at this place
+   * out of the list, so that it is not to be opened, nor another made there.
    */
   synchronized boolean isKeptOut(Path bookFile) {
-    if (defaultBookOff && isDefault(bookFile)) {
-      return true;
-    }
-    return deleting.values().stream()
-        .anyMatch(d -> isSame(dataDir.resolve(d.place()), bookFile.toAbsolutePath()));
+    return (defaultBookOff && isDefault(bookFile)) || isToBeDeleted(bookFile);
   }
 
   /**
@@ -577,11 +781,7 @@ final class BookList {
 
   private void unmark(Path book) {
     if (hasOwnFolder(book)) {
-      try {
-        UnfinishedBook.unmark(book);
-      } catch (IOException | RuntimeException e) {
-        log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
-      }
+      deleteMarkers(book);
     }
   }
 
@@ -605,7 +805,7 @@ final class BookList {
    * By their paths, by any other path to the file or, as it may be gone, by any other path to its
    * folder.
    */
-  private static boolean isSame(Path a, Path b) {
+  static boolean isSame(Path a, Path b) {
     return a.equals(b)
         || isSameFile(a, b)
         || (a.getParent() != null
@@ -831,6 +1031,11 @@ final class BookList {
     }
     Entry entry = new Entry(id, name, placeOf(bookFile), people, false, null);
     books.put(id, entry);
+    making.remove(id);
+    if (isDefault(bookFile)) {
+      // Opened again after it was taken off the list.
+      defaultBookOff = false;
+    }
     return entry;
   }
 
@@ -1028,7 +1233,14 @@ final class BookList {
         throw invalid(null);
       }
     }
-    for (Deleting d : content.deleting() == null ? List.<Deleting>of() : content.deleting()) {
+    List<Noted> toDelete = new ArrayList<>();
+    if (content.deleting() != null) {
+      toDelete.addAll(content.deleting());
+    }
+    if (content.making() != null) {
+      toDelete.addAll(content.making());
+    }
+    for (Noted d : toDelete) {
       // Never one that is listed: its files are to be deleted.
       if (d == null
           || d.id() == null
@@ -1104,6 +1316,28 @@ final class BookList {
     }
   }
 
+  /**
+   * {@link #write}, for a change that must not be lost in a power cut either.
+   *
+   * @param undo takes the change back if it may not be on disk for good
+   * @throws BookListException it may not be: already logged
+   */
+  private void writeForSure(Runnable undo) {
+    try {
+      write();
+      if (unsaved) {
+        throw new BookListException(BookListException.Reason.WRITE_FAILED, null);
+      }
+    } catch (BookListException e) {
+      undo.run();
+      if (unsaved) {
+        // The file may have the change already.
+        save();
+      }
+      throw failed(log, e);
+    }
+  }
+
   /** Writes a new file and puts it in place of the old in one step, as {@link UserAccounts}. */
   private void write() {
     Path temp = file.resolveSibling(FILE + TEMP_SUFFIX);
@@ -1117,6 +1351,7 @@ final class BookList {
                       lastUsed,
                       oidcPeople,
                       deleting.isEmpty() ? null : List.copyOf(deleting.values()),
+                      making.isEmpty() ? null : List.copyOf(making.values()),
                       defaultBookOff));
       if (json.length > MAX_FILE_BYTES) {
         // It could not be read again.

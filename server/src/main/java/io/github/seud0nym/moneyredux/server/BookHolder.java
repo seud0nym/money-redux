@@ -111,6 +111,10 @@ public final class BookHolder implements AutoCloseable {
 
   // Written under the write lock; read under the read lock or, for status(), as volatiles.
   private volatile BookState state;
+
+  /** It was closed before there was a book, so there is none for the list. */
+  private volatile boolean closedUnmade;
+
   private volatile boolean encrypted;
   private Book book;
   private ImportService imports;
@@ -384,8 +388,9 @@ public final class BookHolder implements AutoCloseable {
           // Noted before the book was finished, unless a failed import took that back just then.
           listBehind = true;
         }
-        if (list.update(id, file, now) && further) {
-          place.listed();
+        if (list.update(id, file, now) && further && place.listed() && maker == null) {
+          // Standalone: it is the open book from now on, so the next start opens it again.
+          list.usedBy(Users.LOCAL, id);
         }
       }
     }
@@ -415,7 +420,7 @@ public final class BookHolder implements AutoCloseable {
       return null;
     }
     try {
-      boolean made = place == null ? state != BookState.NO_BOOK : finished;
+      boolean made = place == null ? state != BookState.NO_BOOK && !closedUnmade : finished;
       if (state != BookState.UNLOCKED || book == null) {
         return new Listed(made, false, null, maker, null);
       }
@@ -642,6 +647,7 @@ public final class BookHolder implements AutoCloseable {
 
   /** Under the write lock: the only way the state changes, so that its number does too. */
   private void enter(BookState next) {
+    closedUnmade |= next == BookState.CLOSED && state == BookState.NO_BOOK;
     state = next;
     stateNumber++;
   }
@@ -2759,7 +2765,17 @@ public final class BookHolder implements AutoCloseable {
    *     requests do not end in time: nothing has changed
    */
   void closeBook() {
-    closeBook(() -> {}, () -> {});
+    closeBook(() -> {});
+  }
+
+  /**
+   * As above.
+   *
+   * @param begin runs once nothing stands in the way any more, and before the book is closed: if it
+   *     throws, nothing has changed
+   */
+  void closeBook(Runnable begin) {
+    closeBook(begin, () -> {});
   }
 
   /** Whether {@link #delete} asks for a password; not under attempts, so only what to expect. */
@@ -2858,16 +2874,18 @@ public final class BookHolder implements AutoCloseable {
    * As {@link #closeBook}, for a further book whose setup is given up; {@link #discardUnfinished}
    * then deletes it.
    *
+   * @param begin as for {@link #closeBook(Runnable)}
    * @throws ApiException as {@link #closeBook}, and 409 {@code BOOK_EXISTS} if the setup is
    *     finished: nothing has changed
    */
-  void closeUnfinished() {
+  void closeUnfinished(Runnable begin) {
     closeBook(
         () -> {
           // The row itself too: an import is done a moment before it is heard here.
           if (finished || (book != null && !isNew(book))) {
             throw conflict(ErrorCode.BOOK_EXISTS);
           }
+          begin.run();
         },
         () -> {});
   }

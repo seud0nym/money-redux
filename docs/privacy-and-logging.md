@@ -48,7 +48,8 @@ never exported in clear (`docs/schema-design.md`, D11):
    field has a declared type that is a number, an enum or a table/column name. There is no way to pass a free string.
 2. **Exceptions are wrapped at module boundaries.** Catch, then log the class name, the step and the ids involved.
    Do not call `getMessage()` / `.message` and do not log stack traces that include message text. Library errors
-   (Jackcess, SQLite, JDBC, the HTTP layer) can echo values.
+   (Jackcess, SQLite, JDBC, the HTTP layer) can echo values. What ends a thread of the server is logged in the same way
+   (`server.thread_failed`), as Java itself would print the message.
 3. **Rows are described by shape.** A problem row is logged as: column names with type, null or non-null, string length
    bucket (0, 1-8, 9-32, 33+), integer digit count, and flag bits. For example: `htrn=1234 hcat=NULL amt=int(5 digits)
    grftt=0x100`. That is usually enough to find a mapping bug.
@@ -68,7 +69,10 @@ never exported in clear (`docs/schema-design.md`, D11):
 7. **The list of books.** `books.json` in the data folder holds the books' names, ids and places, who may open each and
    who used which last (by an account's random id, its name in lower case, or an OIDC `sub`), and the `sub` and name of
    everyone who has signed in through OIDC (`docs/architecture.md`, Several books). None of it is in a log, or in an
-   error's parameters. `GET /api/books` gives the names and ids of the books one may open, never a place;
+   error's parameters. `GET /api/books` gives the names and ids of the books one may open, never a place, but
+   in standalone the folder of a book outside the data folder (`folder`, or `newBookFolder` while it is still to be
+   made), as does `GET /api/file-choices/{id}` for one the user has
+   just chosen. No answer has the name of a book's file, and no request can name a path;
    `GET /api/books/{id}/people` gives people's names, with ids made for it. The code in `books-code.txt` is in no log
    either.
 
