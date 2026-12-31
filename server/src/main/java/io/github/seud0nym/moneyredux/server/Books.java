@@ -1022,11 +1022,14 @@ public final class Books implements AutoCloseable {
 
   /**
    * Standalone: whether a window opened now would show a book other than the one in {@code file}.
-   * False when no book is open, as the window then shows the list.
+   * False when no book is open, as the window then shows the list. Waits while one is being opened
+   * or closed: part way through, none may look open.
    */
   public boolean isShowingOtherThan(Path file) {
-    ServedBook open = openOne();
-    return open != null && !BookList.isSame(open.file().toAbsolutePath(), file.toAbsolutePath());
+    synchronized (changing) {
+      ServedBook open = openOne();
+      return open != null && !BookList.isSame(open.file().toAbsolutePath(), file.toAbsolutePath());
+    }
   }
 
   // ---- which book -------------------------------------------------------------------------------
