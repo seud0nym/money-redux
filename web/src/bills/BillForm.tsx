@@ -77,7 +77,8 @@ export function BillScreen() {
 function FromTxn({ txnUid }: { txnUid: string }) {
   const { t } = useTranslation()
   const txn = useTxn(txnUid)
-  if (txn.data) return <BillSession from={txn.data} />
+  // A read kept from the editor that has just saved it is out of date, and the form is filled once.
+  if (txn.isFetchedAfterMount && txn.isSuccess) return <BillSession from={txn.data} />
   if (txn.isError) return <Alert color="red">{errorText(t, txn.error)}</Alert>
   return <Loader aria-label={t('bills.loading')} />
 }

@@ -66,8 +66,7 @@ let detail: typeof schedule & { memo?: string }
 
 type At = NonNullable<MemoryRouterProps['initialEntries']>[number]
 
-function wrap(ui: React.ReactNode, at: At = '/') {
-  const client = createQueryClient()
+function wrap(ui: React.ReactNode, at: At = '/', client = createQueryClient()) {
   seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
@@ -552,7 +551,7 @@ describe('a bill made from a transaction', () => {
     return <p data-testid="where">{pathname + search}</p>
   }
 
-  function open() {
+  function open(client?: ReturnType<typeof createQueryClient>) {
     get.mockImplementation((path: string) => {
       if (path === '/api/accounts') return Promise.resolve({ data: accounts })
       if (path === '/api/transactions/{uid}') return Promise.resolve({ data: txn })
@@ -564,8 +563,17 @@ describe('a bill made from a transaction', () => {
         <Route path="/accounts/:uid" element={<Where />} />
       </Routes>,
       { pathname: '/bills/new', search: '?from=t-1', state: { back: BACK } },
+      client,
     )
   }
+
+  test('is filled in from a fresh read, not one kept from before an edit', async () => {
+    const client = createQueryClient()
+    client.setQueryData(['transaction', 't-1'], { ...txn, amountCents: -1, memo: 'Canary old' })
+    open(client)
+    expect(await screen.findByLabelText('Amount')).toHaveValue('123.45')
+    expect(screen.getByDisplayValue('Canary memo')).toBeInTheDocument()
+  })
 
   test('is filled in from it, monthly from a month later, and saves nothing by itself', async () => {
     open()
