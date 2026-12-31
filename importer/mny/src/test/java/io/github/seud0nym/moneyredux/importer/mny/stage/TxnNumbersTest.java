@@ -33,7 +33,7 @@ class TxnNumbersTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"1VOID,VOID", "12A6,2A6", "1X523417,X523417", "11-2,1-2", "1A B,A B"})
+  @CsvSource({"1VOID,VOID", "12A6,2A6", "1X523417,X523417", "11-2,1-2", "1A B,A B", "112 34,12 34"})
   void aNumberThatIsNotAllDigitsLosesItsMarker(String stored, String shown) {
     assertEquals(shown, TxnNumbers.shown(stored, tally));
     assertUnknown(0);

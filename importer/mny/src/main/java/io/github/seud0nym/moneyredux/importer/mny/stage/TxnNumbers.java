@@ -16,7 +16,7 @@ final class TxnNumbers {
    * Marker {@code 1}: any other text, as typed. Text of digits only is not one: it would be stored
    * under marker 0, and could be a number with no marker, whose first digit must not go.
    */
-  private static final Pattern TEXT = Pattern.compile("1(?![0-9 ]*$)(.+)");
+  private static final Pattern TEXT = Pattern.compile("1(?! *[0-9]*$)(.+)");
 
   private TxnNumbers() {}
 
