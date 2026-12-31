@@ -234,6 +234,16 @@ function Visits() {
 
 let lastClient: ReturnType<typeof createQueryClient>
 
+/** Stands in for the new bill form: says how it was come to. */
+function BillForm() {
+  const { search, state } = useLocation()
+  return <p data-testid="bill" data-came={[search, (state as { back: string }).back].join(' ')} />
+}
+
+const theBill = async () => (await screen.findByTestId('bill')).dataset.came
+const billOf = (uid: string) => `?from=${uid} /accounts/${ACCOUNT}?txn=${uid}`
+const recurBox = () => screen.getByRole('checkbox', { name: 'Make recurring' })
+
 function renderPage(at = `/accounts/${ACCOUNT}`) {
   const client = createQueryClient()
   lastClient = client
@@ -254,6 +264,7 @@ function renderPage(at = `/accounts/${ACCOUNT}`) {
               <Visits />
               <Routes>
                 <Route path="/accounts/:uid" element={<RegisterPage />} />
+                <Route path="/bills/new" element={<BillForm />} />
               </Routes>
             </MemoryRouter>
           </FormatSettingsProvider>
@@ -1379,5 +1390,64 @@ describe('cut and paste, and copy, to another account', () => {
     const menu = await openMenu('mouse', user, 'Canary Dividend')
     expect(isDisabled(item(menu, MOVE))).toBe(true)
     expect(isDisabled(item(menu, COPY))).toBe(true)
+  })
+})
+
+describe('Make recurring', () => {
+  test('the menu opens the new bill form from the row', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    fireEvent.contextMenu(await rowFor('Canary Uncleared'))
+    const menu = await theMenu()
+    await user.click(within(menu).getByRole('menuitem', { name: 'Make recurring' }))
+    expect(await theBill()).toBe(billOf('t-open'))
+    expect(writes()).toEqual([])
+  })
+
+  test('Ctrl+E on the selected row opens it too', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await rowFor('Canary Uncleared'))
+    fireEvent.keyDown(await theGrid(), { key: 'e', code: 'KeyE', ctrlKey: true })
+    expect(await theBill()).toBe(billOf('t-open'))
+    expect(writes()).toEqual([])
+  })
+
+  test('not from an investment transaction', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const dividend = await rowFor('Canary Dividend')
+    await user.click(dividend)
+    fireEvent.keyDown(await theGrid(), { key: 'e', code: 'KeyE', ctrlKey: true })
+    await settle()
+    expect(screen.queryByTestId('bill')).toBeNull()
+    fireEvent.contextMenu(dividend)
+    const item = within(await theMenu()).getByRole('menuitem', { name: 'Make recurring' })
+    expect(item).toHaveAttribute('data-disabled')
+  })
+
+  test('the box of an edit with nothing changed saves nothing', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.dblClick(await rowFor('Canary Uncleared'))
+    await screen.findByRole('form', { name: 'Edit transaction' })
+    await user.click(recurBox())
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await theBill()).toBe(billOf('t-open'))
+    expect(writes()).toEqual([])
+  })
+
+  test('the box of a new transaction opens the bill once it is saved', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await rowFor('Canary Uncleared')
+    const form = await screen.findByRole('form', { name: 'New transaction' })
+    await user.type(within(form).getByRole('textbox', { name: 'Memo' }), 'Canary rent')
+    await user.type(within(form).getByRole('textbox', { name: 'Amount' }), '12.00')
+    await user.click(recurBox())
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    // The stubbed save answers with this transaction.
+    expect(await theBill()).toBe(billOf('t-open'))
+    expect(writes()).toHaveLength(1)
   })
 })

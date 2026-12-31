@@ -45,6 +45,11 @@ export interface EntryFormProps {
   accounts: AccountSummary[]
   /** Called after a save, with what was saved and the draft it came from. */
   onSaved: (saved: TxnDetail, draft: Draft) => void
+  /**
+   * With it, a Make recurring box: once the transaction is saved, this is called with its uid
+   * instead of `onSaved`.
+   */
+  onRecur?: (txnUid: string) => void
   /** Esc or Cancel. */
   onCancel: () => void
   /** Shown when editing: asks to delete the transaction. */
@@ -79,6 +84,7 @@ export function EntryForm({
   ctx: live,
   accounts,
   onSaved,
+  onRecur,
   onCancel,
   onDelete,
   onReload,
@@ -92,6 +98,8 @@ export function EntryForm({
   const [draft, setDraft] = useState(start)
   const [error, setError] = useState<unknown>()
   const [splitOpen, setSplitOpen] = useState(startSplit)
+  const [recurring, setRecurring] = useState(false)
+  const recur = recurring ? onRecur : undefined
   // The save refused because it changes reconciled transactions, while the user is asked.
   const [asking, setAsking] = useState<{ request: Save; change: ReconciledChange }>()
   const save = useSaveTxn(live.accountUid)
@@ -160,6 +168,11 @@ export function EntryForm({
   function submit(e: FormEvent) {
     e.preventDefault()
     if (save.isPending) return
+    // Nothing to save: the transaction stays as it is.
+    if (recur && start.uid && !dirty) {
+      recur(start.uid)
+      return
+    }
     let request
     try {
       request = toSave(draft, ctx)
@@ -173,7 +186,7 @@ export function EntryForm({
   function send(request: Save) {
     setError(undefined)
     save.mutate(request, {
-      onSuccess: (saved) => onSaved(saved, draft),
+      onSuccess: (saved) => (recur ? recur(saved.uid ?? '') : onSaved(saved, draft)),
       onError: (err) => {
         const change = reconciledChange(err)
         setAsking(change && { request, change })
@@ -236,6 +249,13 @@ export function EntryForm({
                 state={draft.clearedState}
                 onChange={(clearedState) => setDraft((d) => ({ ...d, clearedState }))}
               />
+              {onRecur && (
+                <Checkbox
+                  label={t('register.entry.recur')}
+                  checked={recurring}
+                  onChange={(e) => setRecurring(e.currentTarget.checked)}
+                />
+              )}
               <Text size="xs" c="dimmed">
                 {t('register.entry.hint')}
               </Text>

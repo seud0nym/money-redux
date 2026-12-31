@@ -3,7 +3,8 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import type { MemoryRouterProps } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
@@ -63,7 +64,9 @@ vi.mock('../api/client', () => ({
 
 let detail: typeof schedule & { memo?: string }
 
-function wrap(ui: React.ReactNode, at = '/') {
+type At = NonNullable<MemoryRouterProps['initialEntries']>[number]
+
+function wrap(ui: React.ReactNode, at: At = '/') {
   const client = createQueryClient()
   seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
@@ -523,5 +526,75 @@ describe('changing one occurrence', () => {
     open()
     await userEvent.click(await screen.findByRole('button', { name: 'Undo change' }))
     await waitFor(() => expect(del).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('a bill made from a transaction', () => {
+  const txn = {
+    uid: 't-1',
+    version: 3,
+    accountUid: 'a-1',
+    postedOn: '2030-03-05',
+    kind: 'standard',
+    number: '101',
+    payeeUid: 'p-1',
+    payeeName: 'Canary Power',
+    memo: 'Canary memo',
+    amountCents: -12345,
+    splits: [
+      { uid: 's-1', amountCents: -12345, categoryUid: 'c-1', categoryPath: ['Canary Bills'] },
+    ],
+  }
+  const BACK = '/accounts/a-1?txn=t-1'
+
+  function Where() {
+    const { pathname, search } = useLocation()
+    return <p data-testid="where">{pathname + search}</p>
+  }
+
+  function open() {
+    get.mockImplementation((path: string) => {
+      if (path === '/api/accounts') return Promise.resolve({ data: accounts })
+      if (path === '/api/transactions/{uid}') return Promise.resolve({ data: txn })
+      return Promise.resolve({ data: path === '/api/schedules/dates' ? { dates: [] } : {} })
+    })
+    wrap(
+      <Routes>
+        <Route path="/bills/new" element={<BillScreen />} />
+        <Route path="/accounts/:uid" element={<Where />} />
+      </Routes>,
+      { pathname: '/bills/new', search: '?from=t-1', state: { back: BACK } },
+    )
+  }
+
+  test('is filled in from it, monthly from a month later, and saves nothing by itself', async () => {
+    open()
+    expect(await screen.findByLabelText('Amount')).toHaveValue('123.45')
+    expect(screen.getByLabelText('Pay from')).toHaveValue('a-1')
+    expect(screen.getByLabelText('Frequency')).toHaveValue('monthly')
+    expect(screen.getByLabelText('First date')).toHaveValue('2030-04-05')
+    expect(screen.getByDisplayValue('Canary Power')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Canary Bills')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Canary memo')).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  test('cancelling goes back to the account at the transaction', async () => {
+    const user = userEvent.setup()
+    open()
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(screen.getByTestId('where')).toHaveTextContent(BACK)
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  test('saving creates the schedule and goes back too', async () => {
+    const user = userEvent.setup()
+    post.mockResolvedValue({ data: {}, response: { ok: true } })
+    open()
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(BACK))
+    const [path, init] = post.mock.calls[0] as [string, { body: Record<string, unknown> }]
+    expect(path).toBe('/api/schedules')
+    expect(init.body).toMatchObject({ amountCents: -12345, startOn: '2030-04-05', number: null })
   })
 })
