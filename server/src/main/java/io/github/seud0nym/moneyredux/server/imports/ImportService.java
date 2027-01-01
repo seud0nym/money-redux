@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Exceptions;
 import io.github.seud0nym.moneyredux.common.log.Log;
@@ -61,6 +63,9 @@ public final class ImportService implements AutoCloseable {
   private final ImportTurn turn;
 
   private ImportStatus status;
+
+  /** The uids of the accounts {@link #status} names, if it is how a run ended. */
+  private List<String> namedAccounts = List.of();
 
   /** The folder of the run in progress, so a run abandoned at close can be cleaned up. */
   private Path currentWork;
@@ -155,6 +160,67 @@ public final class ImportService implements AutoCloseable {
 
   public synchronized ImportStatus status() {
     return status;
+  }
+
+  /**
+   * How a run ended, as kept while its book is closed (locked, or being re-keyed): the status with
+   * no names in it, and the uids of the accounts it named.
+   */
+  public record Outcome(ImportStatus status, List<String> namedAccounts) {}
+
+  /** The last run's outcome, to keep for the book's next service; null if no run has ended. */
+  public synchronized Outcome outcome() {
+    if (!ImportStatus.DONE.equals(status.state()) && !ImportStatus.FAILED.equals(status.state())) {
+      return null;
+    }
+    return new Outcome(ImportStatus.withAppAccounts(status, List.of()), namedAccounts);
+  }
+
+  /**
+   * Reports an earlier service's outcome for the same book, until a run starts. The names of the
+   * accounts it named are read from the book again. Call before the service is used; listeners are
+   * not told.
+   */
+  public void restore(Outcome earlier) {
+    ImportStatus restored = earlier.status();
+    if (!earlier.namedAccounts().isEmpty()) {
+      restored =
+          ImportStatus.withAppAccounts(
+              restored,
+              book.dsl()
+                  .select(ACCOUNT.NAME)
+                  .from(ACCOUNT)
+                  .where(ACCOUNT.UID.in(earlier.namedAccounts()))
+                  .orderBy(ACCOUNT.NAME)
+                  .fetch(ACCOUNT.NAME));
+    }
+    synchronized (this) {
+      status = restored;
+      namedAccounts = earlier.namedAccounts();
+    }
+  }
+
+  /**
+   * The uids of the accounts a status names. Looked up as the run ends, when the names are still
+   * theirs. Not "every account made here": a refused import names what it would have left alone,
+   * and one it would have taken for a Money account is made here again once it is undone.
+   */
+  private List<String> uidsNamed(ImportStatus s) {
+    if (!ImportStatus.namesAccounts(s)) {
+      return List.of();
+    }
+    try {
+      return book.dsl()
+          .select(ACCOUNT.UID)
+          .from(ACCOUNT)
+          .where(ACCOUNT.MNY_ID.isNull())
+          .and(ACCOUNT.NAME.in(ImportStatus.appAccounts(s)))
+          .fetch(ACCOUNT.UID);
+    } catch (RuntimeException e) {
+      // The run has ended all the same: after a lock its outcome then names no accounts.
+      log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
+      return List.of();
+    }
   }
 
   /**
@@ -353,9 +419,11 @@ public final class ImportService implements AutoCloseable {
     }
   }
 
-  private void publish(ImportStatus next) {
+  void publish(ImportStatus next) {
+    List<String> named = uidsNamed(next);
     synchronized (this) {
       status = next;
+      namedAccounts = named;
     }
     notifyListeners(next);
   }

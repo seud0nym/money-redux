@@ -12,8 +12,9 @@ import java.util.Map;
  *
  * @param runNumber which run this describes: each has a higher number than every run before it, in
  *     any book and also before a restart, so that a window can ignore news of an older one. {@code
- *     IDLE} has a number of its own, higher than that of any run before the service was made. Not
- *     {@link Summary#importRunId}, which only a finished import has
+ *     IDLE} has a number of its own, higher than that of any run before the service was made. An
+ *     outcome kept across a lock keeps its run's number. Not {@link Summary#importRunId}, which
+ *     only a finished import has
  * @param state {@code IDLE} (nothing run yet), {@code RUNNING}, {@code DONE} or {@code FAILED}
  * @param step while running, {@code EXTRACTING} or {@code IMPORTING}; else null
  * @param reason when failed, an {@link ImportException.Reason} name ({@code OUT_OF_MEMORY} also
@@ -74,6 +75,46 @@ public record ImportStatus(
       // Account names are the user's: never in a log or an error, even by accident.
       return "Summary[]";
     }
+  }
+
+  // Static: the OpenAPI description would take an instance method for a property of the status.
+
+  /** The names of accounts the status carries, in its result or its removal. */
+  static List<String> appAccounts(ImportStatus s) {
+    if (s.result != null) {
+      return s.result.appAccounts();
+    }
+    return s.removal == null ? List.of() : s.removal.appAccounts();
+  }
+
+  static boolean namesAccounts(ImportStatus s) {
+    return !appAccounts(s).isEmpty();
+  }
+
+  /** The status with these names wherever it names accounts; an empty list takes them out. */
+  static ImportStatus withAppAccounts(ImportStatus s, List<String> names) {
+    return new ImportStatus(
+        s.runNumber,
+        s.state,
+        s.step,
+        s.reason,
+        s.mnyId,
+        s.result == null
+            ? null
+            : new Summary(
+                s.result.importRunId(),
+                s.result.reimport(),
+                s.result.identityAdopted(),
+                s.result.checksPassed(),
+                s.result.counts(),
+                s.result.replacedAppEdits(),
+                s.result.synced(),
+                names,
+                s.result.moneyPassword()),
+        s.removal == null
+            ? null
+            : new AppRemoval(
+                s.removal.total(), s.removal.rows(), s.removal.unfinishedStatements(), names));
   }
 
   static ImportStatus idle(long runNumber) {

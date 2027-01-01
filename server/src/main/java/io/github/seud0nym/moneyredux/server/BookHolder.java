@@ -118,6 +118,13 @@ public final class BookHolder implements AutoCloseable {
   private volatile boolean encrypted;
   private Book book;
   private ImportService imports;
+
+  /**
+   * How the last import into this book ended, while the book is not open: for its next import
+   * service to report. In memory only, with no names; gone once a restore replaces the book.
+   */
+  private volatile ImportService.Outcome lastImport;
+
   private volatile boolean closed;
   private BookLock fileLock;
 
@@ -2404,6 +2411,8 @@ public final class BookHolder implements AutoCloseable {
     dropPending();
     dropRekeyPending();
     recoveryConfirmed();
+    // It was about the replaced book.
+    lastImport = null;
     if (was != BookState.NO_BOOK) {
       replacements++;
     }
@@ -3078,14 +3087,18 @@ public final class BookHolder implements AutoCloseable {
    * book is closed and nothing changes.
    */
   private void publish(Book opened, boolean isEncrypted) {
-    ImportService service;
+    ImportService service = null;
     boolean isNew;
     try {
       isNew = isNew(opened);
       Users.ensure(opened.dsl(), Users.LOCAL, Users.LOCAL, locale.toLanguageTag());
       service = importsFor == null ? null : importsFor.apply(opened);
+      ImportService.Outcome earlier = lastImport;
+      if (service != null && earlier != null) {
+        service.restore(earlier);
+      }
     } catch (RuntimeException e) {
-      closeQuietly(opened);
+      closeQuietly(service, opened);
       if (e instanceof BookException b) {
         log.event(Code.BOOK_FAILED)
             .with(Field.BOOK_REASON, b.reason())
@@ -3163,6 +3176,8 @@ public final class BookHolder implements AutoCloseable {
     try {
       if (service != null && file != null) {
         service.close();
+        // After it has closed, so that a run it waited for is the one kept.
+        lastImport = service.outcome();
       }
     } finally {
       if (open != null && file != null) {

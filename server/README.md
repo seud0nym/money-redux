@@ -1138,6 +1138,9 @@ number, the count per table, how many finished statements of accounts made in th
 number as `confirmRemovals`. The copy is held in memory only (SQLite temporary storage too), never in a file.
 Every import status says which run it is of (`runNumber`): each run has a higher number than any before it, also after a
 restart or an unlock, so that a window can ignore one of an older run that arrives late.
+The last run's outcome (`DONE` or `FAILED`, with its `runNumber`) is still reported after the book is locked and
+unlocked. It is held in memory, without the names of accounts, which are read from the book again, and is gone after
+a restart or once a restore replaces the book.
 
 - The importer runs in-process (`MnyExtractor`) and writes no private report. Its raw archive and staging are encrypted
   with a random key made for each run, whatever the book's state, held only in memory and zeroed when the run ends
