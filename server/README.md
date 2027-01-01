@@ -555,7 +555,9 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
 - **Launch.** The server takes the lock file `money-redux.lock` in the data folder (an OS lock held for its whole
   life), binds the configured loopback host on a random free port, writes `port`, `pid` and the per-launch `token`
   into the lock file (owner-only), and opens a window on `/launch?code=<one-time code>`. The browser gets the
-  `file:` URL of an owner-only page that redirects there, so the code never appears on a command line.
+  `file:` URL of an owner-only page that redirects there, so the code never appears on a command line. The lock file
+  is never opened through a link: a link, or anything else but a regular file, at that name stops the launch with
+  `standalone.failed` (`LOCK_FAILED`).
 - **Another book.** A second launch that names a book file (`--book-file`, its variable or property) first asks the
   running server whether a window would show another book (`POST /api/book-check`, token cookie, with the file's
   absolute path, which is never logged). If so it opens and brings forward nothing, and stops with `standalone.failed`

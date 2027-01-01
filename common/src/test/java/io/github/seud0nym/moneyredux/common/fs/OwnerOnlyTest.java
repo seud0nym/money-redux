@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -31,6 +32,18 @@ class OwnerOnlyTest {
 
   private static boolean acl(Path p) {
     return !posix(p) && p.getFileSystem().supportedFileAttributeViews().contains("acl");
+  }
+
+  @Test
+  void restrictFileNoFollowNeverChangesWhatALinkLeadsTo() throws Exception {
+    assumeTrue(posix(tmp));
+    Path target = Files.createFile(tmp.resolve("canary-target"));
+    Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-r--r--"));
+    Path link = Files.createSymbolicLink(tmp.resolve("canary-link"), target);
+    assertThrows(IOException.class, () -> OwnerOnly.restrictFileNoFollow(link));
+    assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)));
+    OwnerOnly.restrictFileNoFollow(target);
+    assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)));
   }
 
   @Test

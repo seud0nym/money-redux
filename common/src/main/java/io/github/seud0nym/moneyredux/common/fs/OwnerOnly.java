@@ -2,10 +2,12 @@ package io.github.seud0nym.moneyredux.common.fs;
 
 import java.io.IOException;
 import java.nio.channels.WritableByteChannel;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryFlag;
@@ -13,6 +15,7 @@ import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.GroupPrincipal;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.nio.file.attribute.UserPrincipalNotFoundException;
@@ -39,21 +42,46 @@ public final class OwnerOnly {
     } else if (views.contains("acl")) {
       AclFileAttributeView view = Files.getFileAttributeView(path, AclFileAttributeView.class);
       UserPrincipal owner = Files.getOwner(path);
-      AclEntry entry =
-          AclEntry.newBuilder()
-              .setType(AclEntryType.ALLOW)
-              .setPrincipal(owner)
-              .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-              .setFlags(
-                  dir
-                      ? EnumSet.of(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
-                      : EnumSet.noneOf(AclEntryFlag.class))
-              .build();
-      view.setAcl(List.of(entry));
+      view.setAcl(List.of(ownerEntry(owner, dir)));
     } else {
       // Fail loudly rather than leave a secret readable by others.
       throw new IOException();
     }
+  }
+
+  /**
+   * As {@link #restrict} for a file, but never through a link: for a name that someone else could
+   * swap for a link, which would change the access to what it leads to. With ACLs only the link
+   * itself is changed.
+   */
+  public static void restrictFileNoFollow(Path file) throws IOException {
+    if (!supports(file, "posix")) {
+      // The ACL view takes the option, unlike the plain POSIX one (see below).
+      AclFileAttributeView view =
+          Files.getFileAttributeView(file, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+      if (view == null) {
+        throw new IOException();
+      }
+      view.setAcl(List.of(ownerEntry(Files.getOwner(file, LinkOption.NOFOLLOW_LINKS), false)));
+      return;
+    }
+    // Files.getFileAttributeView(..., NOFOLLOW_LINKS) still changes a link's target on Linux; the
+    // view of a directory stream does not.
+    Path absolute = file.toAbsolutePath();
+    try (DirectoryStream<Path> parent = Files.newDirectoryStream(absolute.getParent())) {
+      if (parent instanceof SecureDirectoryStream<Path> secure) {
+        secure
+            .getFileAttributeView(
+                absolute.getFileName(), PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
+            .setPermissions(PosixFilePermissions.fromString("rw-------"));
+        return;
+      }
+    }
+    // A file system without one: refuse a link that is there now.
+    if (Files.isSymbolicLink(file)) {
+      throw new IOException();
+    }
+    restrict(file);
   }
 
   /**
@@ -228,6 +256,18 @@ public final class OwnerOnly {
           .noneMatch(e -> e.type() == AclEntryType.ALLOW && !e.principal().equals(owner));
     }
     return false;
+  }
+
+  private static AclEntry ownerEntry(UserPrincipal owner, boolean dir) {
+    return AclEntry.newBuilder()
+        .setType(AclEntryType.ALLOW)
+        .setPrincipal(owner)
+        .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+        .setFlags(
+            dir
+                ? EnumSet.of(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
+                : EnumSet.noneOf(AclEntryFlag.class))
+        .build();
   }
 
   private static boolean supports(Path p, String view) {

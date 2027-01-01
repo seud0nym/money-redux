@@ -11,8 +11,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Optional;
@@ -89,9 +91,11 @@ public final class InstanceLock implements AutoCloseable {
 
   /**
    * Never through a link: in a folder that others may write to ({@code allow-shared-data-dir}) one
-   * could lead to any file of the app's user, which taking the lock would empty.
+   * could lead to any file of the app's user, which taking the lock would empty. Nothing but a
+   * regular file is accepted: opening a pipe for writing would wait for a reader for ever.
    */
   private static FileChannel open(Path file) throws IOException {
+    requireRegularFileOrNothing(file);
     if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
       FileAttribute<?> ownerOnly =
           PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
@@ -113,9 +117,20 @@ public final class InstanceLock implements AutoCloseable {
     return channel;
   }
 
+  private static void requireRegularFileOrNothing(Path file) throws IOException {
+    try {
+      if (!Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
+          .isRegularFile()) {
+        throw new IOException();
+      }
+    } catch (NoSuchFileException _) {
+      // Opening it creates it.
+    }
+  }
+
   private static void restrict(FileChannel channel, Path file) throws IOException {
     try {
-      OwnerOnly.restrict(file);
+      OwnerOnly.restrictFileNoFollow(file);
     } catch (IOException | RuntimeException e) {
       channel.close();
       throw e;
