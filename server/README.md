@@ -71,8 +71,21 @@ data folder is created owner-only (`rwx------`, or an owner-only ACL on Windows)
 again. A configured data folder is never changed: a missing one is created owner-only, and one that group or others
 can write to stops startup with `config.invalid` (`DATA_DIR_NOT_PRIVATE`, `data-dir`). A default path that is a
 symbolic link is treated like a configured folder, and a missing folder named through `..` is refused
-(`INVALID_VALUE`). On Windows an existing configured folder, or a default path that is a symbolic link, is not
-checked.
+(`INVALID_VALUE`).
+
+On Windows, "others can write to" means that the folder's permissions let an account write to it, or change who may,
+apart from its owner, the account the app runs as, SYSTEM, Administrators and CREATOR OWNER. A folder under your user
+profile normally passes. One made elsewhere, such as at the top of a second drive, often lets Authenticated Users
+change it. To make it private, run these two commands in Command Prompt. The first drops the permissions set on the
+folder itself, which the second would otherwise leave in place:
+
+```
+icacls "D:\MoneyData" /reset
+icacls "D:\MoneyData" /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" /grant:r "*S-1-5-18:(OI)(CI)F" /grant:r "*S-1-5-32-544:(OI)(CI)F"
+```
+
+Files already in the folder that have permissions of their own keep them. A drive that keeps no permissions, such as
+a FAT or exFAT one, is not refused.
 
 In the container, `/data` is owner-only in the image, so a named volume passes. A bind-mounted host folder keeps its
 own mode: if startup stops with `DATA_DIR_NOT_PRIVATE`, make it owner-only on the host (`chmod 700 <folder>`, owned
