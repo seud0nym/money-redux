@@ -2458,8 +2458,12 @@ the routes), with Settings → Security in the web:
   - That the key is not confirmed yet is kept as an empty file beside the book, `<book file>.keys.unsaved`
     (`RecoveryMark`), because closing the window stops the standalone server and the notice must outlast it. It holds
     nothing. Confirming the key, unlocking with it, replacing it or removing encryption deletes the file.
-  - Not built: the offer to encrypt an existing plain book with the Money file's password after an import into it.
-    *Settings → Security → Encrypt this book* does the same with the password typed again.
+- *Built (#357):* the result of an import with a Money password into a plain book offers to encrypt it. The password
+  is not kept, so the user types it again, twice. The server cannot check that it is the Money file's password.
+  - The import's result says `moneyPassword`: a password was given and the book file was already there. A book the
+    import made, where the user has just chosen *No password*, is not offered it.
+  - Accepting is *Settings → Security → Encrypt this book*, shown on the import screen. Declining hides the offer for
+    that result in that window. A window that may not send a password is not offered it.
 
 #### D18.11 Performance check
 

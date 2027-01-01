@@ -50,6 +50,9 @@ public record ImportStatus(
    *     SyncAction} name
    * @param appAccounts for a re-import, the names of the accounts made only in the app, which it
    *     left alone
+   * @param moneyPassword whether the run was given a Money password and wrote to a book file that
+   *     was already there, so that a plain one can be offered encryption (design D18.10); the
+   *     password itself is not kept
    */
   public record Summary(
       long importRunId,
@@ -59,7 +62,8 @@ public record ImportStatus(
       Map<String, Long> counts,
       long replacedAppEdits,
       Map<String, Map<String, Long>> synced,
-      List<String> appAccounts) {
+      List<String> appAccounts,
+      boolean moneyPassword) {
     @Override
     public String toString() {
       // Account names are the user's: never in a log or an error, even by accident.
@@ -75,7 +79,7 @@ public record ImportStatus(
     return new ImportStatus(RUNNING, step, null, null, null, null);
   }
 
-  static ImportStatus done(ImportResult r) {
+  static ImportStatus done(ImportResult r, boolean moneyPassword) {
     Map<String, Long> counts = new LinkedHashMap<>();
     r.counts().forEach((k, v) -> counts.put(k.name(), v));
     Map<String, Map<String, Long>> synced = new LinkedHashMap<>();
@@ -99,7 +103,8 @@ public record ImportStatus(
             counts,
             r.synced(SyncAction.REPLACED_APP_EDITS),
             synced,
-            r.appAccounts()),
+            r.appAccounts(),
+            moneyPassword),
         null);
   }
 

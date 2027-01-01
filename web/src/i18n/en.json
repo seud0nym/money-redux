@@ -681,6 +681,14 @@
   },
   "import": {
     "title": "Import from Money",
+    "encrypt": {
+      "title": "Encrypt this book with the Money file's password",
+      "offer": "The Money file was opened with a password, but this book is not encrypted: anyone with the file can read it.",
+      "accept": "Encrypt this book",
+      "decline": "Not now",
+      "again": "Type the Money file's password again. It was not kept after the import.",
+      "password": "Money file password"
+    },
     "loading": "Loading",
     "failed": "The import page could not be loaded.",
     "marker": {

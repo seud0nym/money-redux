@@ -579,6 +579,8 @@ class ImportProtectedBookApiTest {
 
     JsonNode status = awaitFinished();
     assertEquals("DONE", status.get("state").asText(), status.toString());
+    // The import made the book, protected as the user chose: nothing more to offer.
+    assertFalse(status.get("result").get("moneyPassword").asBoolean());
     assertState(state(), "UNLOCKED", true, true);
     assertFalse(startsLikePlainSqlite(bookFile), "the book file is encrypted");
     assertTrue(Files.isRegularFile(KeyFile.pathFor(bookFile)));

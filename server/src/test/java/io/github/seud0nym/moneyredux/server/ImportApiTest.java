@@ -440,6 +440,7 @@ class ImportApiTest {
     assertEquals(1, result.get("counts").get("ACCOUNT").asLong());
     assertTrue(result.has("replacedAppEdits"));
     assertTrue(result.has("synced"));
+    assertTrue(result.get("moneyPassword").asBoolean(), "a password into a book that was there");
     assertEquals(1, accountCount());
     assertTempRootEmpty();
 
@@ -491,7 +492,9 @@ class ImportApiTest {
     byte[] body =
         multipart(UPLOAD_CONTENT.getBytes(StandardCharsets.UTF_8), UPLOAD_NAME, null, null);
     assertEquals(202, postImport(body, true).statusCode());
-    assertEquals("DONE", awaitFinished().get("state").asText());
+    JsonNode st = awaitFinished();
+    assertEquals("DONE", st.get("state").asText());
+    assertFalse(st.get("result").get("moneyPassword").asBoolean());
     String pw = extractor.passwords.get(0);
     assertTrue(pw == null || pw.isEmpty(), "no password given");
   }

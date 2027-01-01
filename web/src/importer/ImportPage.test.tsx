@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { onBookLocked } from '../api/session'
-import { BOOK_STATE_KEY } from '../book/useBook'
+import { BOOK_STATE_KEY, setRekeyDone } from '../book/useBook'
 import { createI18n } from '../i18n'
 import { ImportPage } from './ImportPage'
 import { useImportEvents } from './useImport'
@@ -25,7 +25,13 @@ const marker = { accountName: '_MoneyRedux', accountNumber: '0123456789' }
 const idle = { state: 'IDLE', step: null, reason: null, mnyId: null, result: null }
 
 const get = vi.fn()
-vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
+const post = vi.fn()
+vi.mock('../api/client', () => ({
+  api: {
+    GET: (...args: unknown[]) => get(...args),
+    POST: (...args: unknown[]) => post(...args),
+  },
+}))
 
 function renderPage(withEvents = false, client = createQueryClient()) {
   client.setDefaultOptions({ queries: { retry: false } })
@@ -365,6 +371,94 @@ describe('ImportPage', () => {
     // The poll (no socket message) finds the run done.
     await act(() => client.refetchQueries({ queryKey: ['import'] }))
     await waitFor(() => expect(client.getQueryState(['currencies'])?.isInvalidated).toBe(true))
+  })
+
+  describe('the offer to encrypt after an import with a Money password', () => {
+    const title = "Encrypt this book with the Money file's password"
+    const done = (moneyPassword: boolean, importRunId = 1) => ({
+      ...idle,
+      state: 'DONE',
+      result: {
+        importRunId,
+        reimport: false,
+        checksPassed: true,
+        counts: {},
+        synced: {},
+        moneyPassword,
+      },
+    })
+    const client = (state: object) => {
+      const c = createQueryClient()
+      c.setQueryData(BOOK_STATE_KEY, { state: 'UNLOCKED', secretsAllowed: true, ...state })
+      return c
+    }
+
+    afterEach(() => {
+      post.mockReset()
+      setRekeyDone(null)
+    })
+
+    it.each([
+      ['an import without a password', false, { encrypted: false }],
+      ['an encrypted book', true, { encrypted: true }],
+      ['a window that may not send a password', true, { encrypted: false, secretsAllowed: false }],
+    ])('is not made for %s', async (_, moneyPassword, state) => {
+      info(done(moneyPassword))
+      renderPage(false, client(state))
+      expect(await screen.findByText('Import finished')).toBeInTheDocument()
+      expect(screen.queryByText(title)).not.toBeInTheDocument()
+    })
+
+    it('can be declined, and stays declined for that run', async () => {
+      info(done(true, 7))
+      const c = client({ encrypted: false })
+      const page = renderPage(false, c)
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Not now' }))
+      expect(screen.queryByText(title)).not.toBeInTheDocument()
+      page.unmount()
+      // As after the server was out of reach: the same run, read afresh.
+      renderPage(false, client({ encrypted: false }))
+      expect(await screen.findByText('Import finished')).toBeInTheDocument()
+      expect(screen.queryByText(title)).not.toBeInTheDocument()
+      expect(post).not.toHaveBeenCalled()
+    })
+
+    it('is made again for a run of the same number after a restore', async () => {
+      info(done(true, 8))
+      const page = renderPage(false, client({ encrypted: false }))
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Not now' }))
+      page.unmount()
+      renderPage(false, client({ encrypted: false, replacements: 1 }))
+      expect(await screen.findByText(title)).toBeInTheDocument()
+    })
+
+    it('asks for the password again, and shows the recovery key before it encrypts', async () => {
+      info(done(true))
+      post.mockResolvedValueOnce({ data: { recoveryKey: 'CANARY-AAAA-BBBB-CCCC' } })
+      renderPage(false, client({ encrypted: false }))
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Encrypt this book' }))
+      expect(screen.getByText(/It was not kept/)).toBeInTheDocument()
+      expect(screen.getByText('What stays on the disk')).toBeInTheDocument()
+      await user.type(screen.getByLabelText('Money file password'), 'canary-money-password')
+      await user.type(screen.getByLabelText('Type the password again'), 'canary-money-password')
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      expect(await screen.findByText('CANARY-AAAA-BBBB-CCCC')).toBeInTheDocument()
+      expect(post).toHaveBeenCalledTimes(1)
+      expect(post).toHaveBeenCalledWith('/api/book/encrypt/key', {
+        body: { password: 'canary-money-password' },
+      })
+      expect(screen.getByText('What stays on the disk')).toBeInTheDocument()
+    })
+
+    it('tells what stays on the disk once the book is encrypted', async () => {
+      info(idle)
+      setRekeyDone('encrypted')
+      renderPage(false, client({ encrypted: true }))
+      expect(await screen.findByRole('status')).toHaveTextContent(/backups/i)
+    })
   })
 
   describe('a new book', () => {
