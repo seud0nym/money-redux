@@ -148,7 +148,10 @@ final class Writer {
             .fetchOne(IMPORT_RUN.ID);
 
     // D15: a later re-import must come from the same Money file.
-    db.update(BOOK).set(BOOK.MNY_IDENTITY, s.sourceIdentity()).execute();
+    db.update(BOOK)
+        .set(BOOK.MNY_IDENTITY, s.sourceIdentity())
+        .set(BOOK.MNY_FILE_IDENTITY, s.sourceFileId())
+        .execute();
 
     institutions();
     accounts(base);

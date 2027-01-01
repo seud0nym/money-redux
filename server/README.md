@@ -1136,18 +1136,20 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
 classifications or transactions, so before any starter categories are seeded):
 the core ledger of `docs/schema-design.md` 6.1, then the 6.2 checks, all in one transaction. It returns the
 `import_run` id and every `ImportCount`; a failure is an `ImportException` with a reason, and the book is unchanged.
-The first import records the Money file's identity (`book.mny_identity`, staging's `meta.source_identity`).
+Each import records the Money file's identity (`book.mny_identity` and `book.mny_file_identity`, staging's
+`meta.source_identity` and `meta.source_file_id`).
 
 Into a book that already has a Money import, the same call re-imports (`Reimport`, design D15): the staging file is
 imported in full into a book in memory, with every check of a first import, then the book is brought to match it in
 one transaction, by table and Money id. The result also holds, per table, the rows inserted, updated, deleted and
 hidden, and the app edits replaced (`SyncAction`); `import_run.counts_json` stores them. A staging file from another
-Money file is refused (`DIFFERENT_FILE`). A re-import needs the identity the first import recorded: a book whose
-first import recorded none (`book.mny_identity` null, as for a book imported before it existed) is refused
-(`BOOK_IDENTITY_MISSING`), even with its own Money file, unless the caller passes `ownFileConfirmed` (the user
-confirms the staging file is from the book's own Money file): the identity is then recorded in the re-import's
-transaction, and the result's `identityAdopted` and `counts_json`'s `identity_adopted` say so. A book that has an
-identity never takes another. A change in Money that would change a row made in the app
+Money file is refused (`DIFFERENT_FILE`). The file is known by its salt (`book.mny_identity`) or, when Money
+has replaced that, by Money's own id for it (`book.mny_file_identity`). A book that recorded no such id refuses a file
+that has one but another salt, as does a book that recorded no salt either (`BOOK_IDENTITY_MISSING`), unless the caller
+passes `ownFileConfirmed` (the user confirms the staging file is from the book's own Money file): the result's
+`identityAdopted` and `counts_json`'s `identity_adopted` then say so. Any other file is refused (`DIFFERENT_FILE`).
+Without the same salt, at least half of the book's transactions from Money must be in the file too (design D15).
+A change in Money that would change a row made in the app
 stops the re-import (`APP_ROW_CONFLICT`). What was made in the app in an account from Money (transactions, valuations,
 schedules, statements) is removed (`AppEntries`; `APP_REMOVED` in the counts), as are the prices the app holds for Money's
 securities, and payees, categories and classification values made in the app that nothing uses. The caller must confirm how many rows (`Confirmed.removals`): otherwise the re-import is undone and

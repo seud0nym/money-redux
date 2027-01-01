@@ -53,6 +53,19 @@ using structure only (see `privacy-and-logging.md`).
   extract, then a transaction added and two others marked cleared in Money, then another extract gave the same
   `source_identity`, though the file's size and time changed. A backup restored in Money also kept it. A new file made
   in Money gave a different one.
+- **Money can replace the salt of a file that was only edited and closed.** Verified on the synthetic sample
+  (2027-01-01): two committed versions of `sample.mny`, before and after category settings were edited, have different
+  salts, though every row id and GUID of the accounts, transactions, payees and categories is the same. The later file
+  is smaller, so Money probably rebuilt it when it closed (that cause is **(unverified)**). It was
+  also the first time Money opened it in 2027: it added the new tax year (`Tax Worksheet 2027`, and five rows of 2027
+  in `Tax Rate Custom Pool`). Whether the new year makes Money replace the salt is **(unverified)**. A real file was refused as
+  another file the same day, after Money was closed. So the salt cannot be the only identity.
+- **`DHD.mguidFile` is Money's own id for the file.** `DHD` has one row. The id is the same in both versions above and
+  in `passworded.mny`. Staging 18's `meta.source_file_id` is its SHA-256. That a new file gets another id is
+  **(unverified)**, so a re-import that relies on it also compares the transactions.
+- **While Money has a file open, a table can hold more rows than its stored row count.** Seen on a real file
+  (2027-01-01): three tables (`SP`, `Tax Rate Custom Pool`, `Worksheet Custom Pool`) held 1 to 6 rows more than
+  declared, so the raw step stopped (`COUNT_MISMATCH`). Once Money was closed, the same number of rows agreed.
 - Institutions and account details, found by structure and checked on the synthetic sample (2026-12-07) against its
   Account Balances report (`sample-account_balances.csv`, columns Bank Name and Limit):
   - `FI` is the institution list: `hfi` the id, `szFull` the name (also `fHidden`, `mComment`, `haddr` into `ADDR`,

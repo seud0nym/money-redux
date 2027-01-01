@@ -3710,14 +3710,13 @@ class ReimportTest {
   @Test
   void anotherMoneyFileIsRefused() {
     run(money());
-    assertStops(
-        ImportException.Reason.DIFFERENT_FILE, money().setMeta("source_identity", "f".repeat(64)));
+    assertStops(ImportException.Reason.DIFFERENT_FILE, otherFile());
   }
 
   @Test
   void aBookWithNoRecordedIdentityIsRefused() {
     run(money());
-    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).setNull(BOOK.MNY_FILE_IDENTITY).execute();
     assertStops(ImportException.Reason.BOOK_IDENTITY_MISSING, money());
   }
 
@@ -3734,7 +3733,7 @@ class ReimportTest {
   @Test
   void aConfirmedOwnFileAdoptsTheIdentityThenReimportsNormally() {
     run(money());
-    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).setNull(BOOK.MNY_FILE_IDENTITY).execute();
 
     ImportResult adopted = runConfirmed(money().set("txn", 1001, "memo", "CANARY_CHANGED"));
 
@@ -3758,7 +3757,7 @@ class ReimportTest {
   @Test
   void withoutConfirmationABookWithNoIdentityIsStillRefused() {
     run(money());
-    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).setNull(BOOK.MNY_FILE_IDENTITY).execute();
     assertStops(ImportException.Reason.BOOK_IDENTITY_MISSING, money(), false);
     assertNull(bookIdentity());
   }
@@ -3766,7 +3765,7 @@ class ReimportTest {
   @Test
   void aConfirmedReimportThatFailsAdoptsNothing() {
     run(money());
-    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).setNull(BOOK.MNY_FILE_IDENTITY).execute();
     // A split line that does not add up to its transaction: the fresh import's checks stop it.
     assertStops(
         ImportException.Reason.CHECK_FAILED,
@@ -3779,7 +3778,7 @@ class ReimportTest {
   @Test
   void aConfirmedReimportThatFailsInTheBookAdoptsNothing() {
     run(money());
-    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).setNull(BOOK.MNY_FILE_IDENTITY).execute();
     // An account made in the app with the name Money gives an imported one: the write fails.
     bk.dsl()
         .insertInto(ACCOUNT)
@@ -3798,12 +3797,9 @@ class ReimportTest {
   }
 
   @Test
-  void confirmationNeverReadoptsABookThatHasAnIdentity() {
+  void confirmationNeverReadoptsABookThatKnowsItsFile() {
     run(money());
-    assertStops(
-        ImportException.Reason.DIFFERENT_FILE,
-        money().setMeta("source_identity", "f".repeat(64)),
-        true);
+    assertStops(ImportException.Reason.DIFFERENT_FILE, otherFile(), true);
     assertEquals(StagingFixture.IDENTITY, bookIdentity());
 
     // Its own file, confirmed or not, is an ordinary re-import: nothing is adopted.
@@ -3811,6 +3807,95 @@ class ReimportTest {
     assertFalse(r.identityAdopted());
     assertEquals(0, countsJson(r.importRunId(), "$.identity_adopted"));
     assertFalse(bk.logged().contains("event=import.identity_adopted"));
+    assertEquals(StagingFixture.IDENTITY, bookIdentity());
+  }
+
+  // ---- a salt that Money replaced ----
+
+  private static final String OTHER = "f".repeat(64);
+
+  /** A file with another salt and another id than the book's. */
+  private StagingFixture otherFile() {
+    return newSalt().setMeta("source_file_id", OTHER);
+  }
+
+  /** The book's own file after Money replaced the salt in its header. */
+  private StagingFixture newSalt() {
+    return money().setMeta("source_identity", OTHER);
+  }
+
+  /** Every transaction on a day that the book does not have it on. */
+  private static StagingFixture otherTxns(StagingFixture fx) {
+    return fx.exec("update txn set posted_on = date(posted_on, '-1 day')");
+  }
+
+  private String bookFileId() {
+    return bk.dsl().select(BOOK.MNY_FILE_IDENTITY).from(BOOK).fetchOne(BOOK.MNY_FILE_IDENTITY);
+  }
+
+  /** As a book imported before Money's id for the file was recorded. */
+  private void forgetFileId() {
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_FILE_IDENTITY).execute();
+  }
+
+  @Test
+  void theFilesOwnIdIsEnoughWhenMoneyReplacedTheSalt() {
+    run(money());
+    assertEquals(StagingFixture.FILE_ID, bookFileId());
+
+    ImportResult r = run(newSalt().set("txn", 1001, "memo", "CANARY_CHANGED"));
+
+    assertFalse(r.identityAdopted());
+    assertEquals(1, r.synced("txn", SyncAction.UPDATED));
+    assertEquals(OTHER, bookIdentity());
+    assertEquals(StagingFixture.FILE_ID, bookFileId());
+  }
+
+  @Test
+  void theSameSaltRecordsTheFilesOwnId() {
+    run(money());
+    forgetFileId();
+    assertFalse(run(money()).identityAdopted());
+    assertEquals(StagingFixture.FILE_ID, bookFileId());
+  }
+
+  @Test
+  void aFileWithNoIdOfItsOwnKeepsTheRecordedOne() {
+    run(money());
+    run(money().exec("delete from meta where key = 'source_file_id'"));
+    assertEquals(StagingFixture.FILE_ID, bookFileId());
+  }
+
+  @Test
+  void aReplacedSaltNeedsConfirmingInABookWithNoFileId() {
+    run(money());
+    forgetFileId();
+    assertStops(ImportException.Reason.BOOK_IDENTITY_MISSING, newSalt());
+
+    assertTrue(runConfirmed(newSalt()).identityAdopted());
+    assertEquals(OTHER, bookIdentity());
+    assertEquals(StagingFixture.FILE_ID, bookFileId());
+    assertFalse(run(newSalt()).identityAdopted());
+  }
+
+  @Test
+  void aReplacedSaltWithNoFileIdAnywhereIsRefused() {
+    run(money());
+    forgetFileId();
+    assertStops(
+        ImportException.Reason.DIFFERENT_FILE,
+        newSalt().exec("delete from meta where key = 'source_file_id'"),
+        true);
+  }
+
+  @Test
+  void anotherFilesTransactionsAreRefusedEvenWhenConfirmed() {
+    run(money());
+    // By the file's id, should Money ever give two files the same one.
+    assertStops(ImportException.Reason.DIFFERENT_FILE, otherTxns(newSalt()));
+    forgetFileId();
+    assertStops(ImportException.Reason.DIFFERENT_FILE, otherTxns(newSalt()), true);
+    assertNull(bookFileId());
     assertEquals(StagingFixture.IDENTITY, bookIdentity());
   }
 

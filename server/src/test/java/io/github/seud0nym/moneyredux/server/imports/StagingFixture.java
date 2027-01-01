@@ -40,10 +40,14 @@ final class StagingFixture implements AutoCloseable {
           "0014_auto_enter_days.sql",
           "0015_account_numbers.sql",
           "0016_full_account_numbers.sql",
-          "0017_category_flags.sql");
+          "0017_category_flags.sql",
+          "0018_source_file_id.sql");
 
   /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
   static final String IDENTITY = "0123456789abcdef".repeat(4);
+
+  /** The fixture's {@code meta.source_file_id}: Money's own id for that file. */
+  static final String FILE_ID = "fedcba9876543210".repeat(4);
 
   /** The fixture's default {@code meta.source_mtime}: when the synthetic Money file was saved. */
   static final String SAVED_AT = "2026-01-02T03:04:05Z";
@@ -71,8 +75,9 @@ final class StagingFixture implements AutoCloseable {
       for (String script : SCRIPTS) {
         apply(script);
       }
-      exec("insert into meta (key, value) values ('schema_version', '17')");
+      exec("insert into meta (key, value) values ('schema_version', '18')");
       exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
+      exec("insert into meta (key, value) values ('source_file_id', '" + FILE_ID + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
       exec("insert into meta (key, value) values ('source_mtime', '" + SAVED_AT + "')");
       exec("insert into meta (key, value) values ('extracted_at', '" + EXTRACTED_AT + "')");

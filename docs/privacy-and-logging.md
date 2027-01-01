@@ -34,6 +34,8 @@ never exported in clear (`docs/schema-design.md`, D11):
 - `account.account_number_last4` (and staging's column of that name): shown in the UI and used for download matching, but never logged.
 - `loyalty_program.member_number`: a membership number the user enters (never imported). Stored as text, not an
   envelope; shown in the UI, never logged.
+- `book.mny_file_identity` (and staging's `meta.source_file_id`): the SHA-256 of Money's own id for the file. Same rules as the
+  next one.
 - `book.mny_identity` (and staging's `meta.source_identity`): the SHA-256 of the Money file's 4-byte salt. Hashing
   does not hide the salt (it has only 2^32 values), and files that share the salt share the key that scrambles their
   account numbers (`importer/mny/docs/money-notes.md`). Compared in Java on a re-import only; never logged, never in

@@ -70,6 +70,7 @@ import org.jooq.Cursor;
 import org.jooq.DSLContext;
 import org.jooq.ForeignKey;
 import org.jooq.Record;
+import org.jooq.Record3;
 import org.jooq.Table;
 import org.jooq.TableField;
 import org.jooq.exception.DataAccessException;
@@ -800,6 +801,7 @@ final class Reimport {
   private record Source(
       String extractorVersion,
       String identity,
+      String fileId,
       long savedAtMs,
       long extractedAtMs,
       Set<Long> groupings,
@@ -809,6 +811,7 @@ final class Reimport {
       return new Source(
           s.extractorVersion(),
           s.sourceIdentity(),
+          s.sourceFileId(),
           s.sourceSavedAtMs(),
           s.extractedAtMs(),
           s.groupings().ids(),
@@ -828,10 +831,11 @@ final class Reimport {
    * @param staging reads the staging file. It is read here, so that nothing holds its rows once the
    *     fresh book has them (issue #502).
    * @param confirmed what the user confirms. {@code ownFile}: the staging file comes from the
-   *     book's own Money file. Only a book with no recorded identity (imported before it existed)
-   *     uses it: the staging file's identity is then recorded, in the re-import's transaction. A
-   *     book that has an identity ignores it. {@code older}: a snapshot saved earlier than the last
-   *     import's is to be imported all the same (design D15b).
+   *     book's own Money file. Only a book that recorded no id of Money's for its file uses it,
+   *     when the salt is not the one recorded and the file has an id, or when it recorded no salt
+   *     either: the file's identity is then recorded, in the re-import's transaction. Any other
+   *     book ignores it. {@code older}: a snapshot saved earlier than the last import's is to be
+   *     imported all the same (design D15b).
    * @throws ImportException with a reason; the book is unchanged
    */
   static ImportResult run(
@@ -849,7 +853,7 @@ final class Reimport {
       Book book, Book scratch, Supplier<Staged> staging, MnyImport.Confirmed confirmed, Log log) {
     Staged staged = staging.get();
     // Cheap refusals first, before the fresh import.
-    checkIdentity(book.dsl(), staged.sourceIdentity(), confirmed.ownFile());
+    checkIdentity(book.dsl(), staged.sourceIdentity(), staged.sourceFileId(), confirmed.ownFile());
     staged.checkSourceTimes();
     checkOrder(book.dsl(), staged.sourceSavedAtMs(), confirmed.older());
     copyReferenceRows(book.dsl(), scratch.dsl());
@@ -858,15 +862,32 @@ final class Reimport {
     return new Imported(Source.of(staged), money);
   }
 
+  /** Id, date and amount of each transaction from Money, a row at a time (issue #502). */
+  private static Cursor<Record3<Long, String, Long>> moneysTxns(DSLContext db) {
+    return db.select(TXN.MNY_ID, TXN.POSTED_ON, TXN.AMOUNT_CENTS)
+        .from(TXN)
+        .where(TXN.MNY_ID.isNotNull())
+        .fetchLazy();
+  }
+
+  /** How a staging file was found to be from the book's Money file. */
+  private enum Match {
+    /** The salt in the file's header is the one recorded. */
+    SALT,
+    /** Money replaced the salt, but the file's own id is the one recorded. */
+    FILE_ID,
+    /** The book cannot tell, and the user confirmed that the file is its own. */
+    CONFIRMED
+  }
+
   /**
-   * Refuses a staging file that is not from the book's Money file.
-   *
-   * @return whether the staging file's identity is to be adopted: the book has none and the user
-   *     confirmed the file is the book's own
+   * Refuses a staging file that is not from the book's Money file (design D15). Money can replace
+   * the salt when it closes a file, so another salt alone does not mean another file. Anything but
+   * {@link Match#SALT} must also pass {@link #checkSameTxns}.
    */
-  private static boolean checkIdentity(
-      DSLContext db, String sourceIdentity, boolean ownFileConfirmed) {
-    Record r = db.select(BOOK.BASE_CURRENCY_CODE, BOOK.MNY_IDENTITY).from(BOOK).fetchOne();
+  private static Match checkIdentity(
+      DSLContext db, String sourceIdentity, String sourceFileId, boolean ownFileConfirmed) {
+    Record r = db.select(BOOK.MNY_IDENTITY, BOOK.MNY_FILE_IDENTITY).from(BOOK).fetchOne();
     if (r == null) {
       throw new ImportException(Reason.NO_BOOK);
     }
@@ -874,16 +895,50 @@ final class Reimport {
       throw new ImportException(Reason.SOURCE_IDENTITY_MISSING);
     }
     String identity = r.get(BOOK.MNY_IDENTITY);
-    if (identity == null) {
-      if (ownFileConfirmed) {
-        return true;
-      }
-      throw new ImportException(Reason.BOOK_IDENTITY_MISSING);
+    String fileId = r.get(BOOK.MNY_FILE_IDENTITY);
+    if (sourceIdentity.equals(identity)) {
+      return Match.SALT;
     }
-    if (!identity.equals(sourceIdentity)) {
+    if (fileId != null && fileId.equals(sourceFileId)) {
+      return Match.FILE_ID;
+    }
+    // With an id on one side only, there is nothing to know the file by from now on.
+    if (identity != null && (fileId != null || sourceFileId == null)) {
       throw new ImportException(Reason.DIFFERENT_FILE);
     }
-    return false;
+    if (!ownFileConfirmed) {
+      throw new ImportException(Reason.BOOK_IDENTITY_MISSING);
+    }
+    return Match.CONFIRMED;
+  }
+
+  /**
+   * Refuses a file that is not the book's by its contents, whatever its ids or the user say: rows
+   * are matched by Money id alone, so another file's would replace the book's. At least half of the
+   * book's transactions from Money must have the same date and amount in the file. The rest allows
+   * for what was changed since, in Money or in the app.
+   */
+  private static void checkSameTxns(DSLContext db, DSLContext fresh) {
+    record DayAndAmount(String postedOn, Long cents) {}
+    Map<Long, DayAndAmount> now = new HashMap<>();
+    try (var rows = moneysTxns(fresh)) {
+      for (var r : rows) {
+        now.put(r.value1(), new DayAndAmount(r.value2(), r.value3()));
+      }
+    }
+    long all = 0;
+    long same = 0;
+    try (var rows = moneysTxns(db)) {
+      for (var r : rows) {
+        all++;
+        if (new DayAndAmount(r.value2(), r.value3()).equals(now.get(r.value1()))) {
+          same++;
+        }
+      }
+    }
+    if (same < all - same) {
+      throw new ImportException(Reason.DIFFERENT_FILE);
+    }
   }
 
   /**
@@ -979,23 +1034,27 @@ final class Reimport {
   }
 
   private ImportResult sync() {
-    boolean adopt = checkIdentity(db, source.identity(), confirmed.ownFile());
+    Match match = checkIdentity(db, source.identity(), source.fileId(), confirmed.ownFile());
+    boolean adopt = match == Match.CONFIRMED;
     checkOrder(db, source.savedAtMs(), confirmed.older());
     if (!applies(db)) {
       throw new ImportException(Reason.NO_BOOK);
     }
-    if (adopt) {
-      // Issue #109: a book imported before the identity existed takes this file's, as a first
-      // import would have; any failure below rolls it back with the rest.
-      int adopted =
-          db.update(BOOK)
-              .set(BOOK.MNY_IDENTITY, source.identity())
-              .where(BOOK.MNY_IDENTITY.isNull())
-              .execute();
-      if (adopted != 1) {
-        throw new ImportException(Reason.WRITE_FAILED);
-      }
+    if (match != Match.SALT) {
+      checkSameTxns(db, scratch.dsl());
     }
+    // The book knows the file by what it has now; any failure below rolls this back with the rest.
+    db.update(BOOK)
+        .set(BOOK.MNY_IDENTITY, source.identity())
+        .set(BOOK.MNY_FILE_IDENTITY, DSL.coalesce(DSL.val(source.fileId()), BOOK.MNY_FILE_IDENTITY))
+        .where(
+            BOOK.MNY_IDENTITY
+                .isDistinctFrom(source.identity())
+                .or(
+                    DSL.val(source.fileId())
+                        .isNotNull()
+                        .and(BOOK.MNY_FILE_IDENTITY.isDistinctFrom(source.fileId()))))
+        .execute();
     lastFinish =
         db.select(DSL.max(IMPORT_RUN.FINISHED_AT_MS))
             .from(IMPORT_RUN)
