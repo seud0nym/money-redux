@@ -45,7 +45,7 @@ let bookMessages = 0
  */
 export const RECONNECT_MS = [1000, 2000, 4000, 5000]
 
-/** How long the follow-up health request may take before the reconnect goes ahead without its answer. */
+/** How long the follow-up session request may take before the reconnect goes ahead without its answer. */
 const PROBE_MS = 3000
 
 /**
@@ -401,7 +401,7 @@ export function useImportEvents(): boolean {
         // The probe has a deadline, so a stalled request cannot stop the retries.
         probe = new AbortController()
         const timer = setTimeout(() => probe?.abort(), PROBE_MS)
-        fetch('/api/health', { signal: probe.signal }).then(
+        fetch('/api/session', { signal: probe.signal }).then(
           (r) => {
             clearTimeout(timer)
             if (r.status === 401) return refused()

@@ -27,8 +27,9 @@ import org.jooq.DSLContext;
 /**
  * Server mode's sign-in (docs/architecture.md, Sign-in): the local accounts, the sessions, and the
  * rule that every {@code /api/} request and the WebSocket need a session, else 401 {@code
- * UNAUTHORIZED}. Only the routes of {@link #OPEN}, which sign in, do without. It adds to the
- * network, {@code Host} and {@code Origin} checks of {@link ServerGuard}, which run first.
+ * UNAUTHORIZED}. Only the routes of {@link #OPEN}, which sign in or say that the server is up, do
+ * without. It adds to the network, {@code Host} and {@code Origin} checks of {@link ServerGuard},
+ * which run first.
  *
  * <p>The first account needs a one-time code that only the server's operator can read: while there
  * is no account, each start writes a new one to {@link #CODE_FILE}, an owner-only file in the data
@@ -82,6 +83,7 @@ public final class SignIn {
   /** What is served without a session, as method and path. */
   private static final Set<String> OPEN =
       Set.of(
+          "GET " + HealthHandler.PATH,
           "GET " + SignInHandler.PATH,
           "POST " + SignInHandler.PATH,
           "POST " + SignInHandler.FIRST_PATH);
@@ -215,9 +217,9 @@ public final class SignIn {
             || (oidc != null && Oidc.needsNoSession(ctx.req().getMethod(), path)))) {
       return;
     }
-    // A window left open keeps asking for the server's health and connects its socket again by
+    // A window left open keeps asking whether its session is alive and connects its socket again by
     // itself: neither says that anyone is there.
-    boolean use = !upgrade && !path.equals(HealthHandler.PATH);
+    boolean use = !upgrade && !path.equals(SessionCheckHandler.PATH);
     Sessions.Session session = sessions.find(token(ctx), use);
     if (session == null || (!ANY_WINDOW.contains(path) && ofAnotherSignIn(ctx, session))) {
       throw new ApiException(401, ErrorCode.UNAUTHORIZED, Map.of());

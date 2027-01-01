@@ -128,6 +128,16 @@ class GuardTest {
   }
 
   @Test
+  void sessionCheckNeedsTheTokenToo() throws Exception {
+    start(Mode.STANDALONE);
+    assertEquals(204, httpGet("/api/session", goodCookie()).statusCode());
+    HttpResponse<String> r =
+        httpGet("/api/session", Guard.cookieName(port) + "=CANARY_WRONG_TOKEN_0001");
+    assertEquals(401, r.statusCode());
+    assertEquals(UNAUTHORIZED, compact(r.body()));
+  }
+
+  @Test
   void apiCallWithTheRightCookieIsAllowed() throws Exception {
     start(Mode.STANDALONE);
     HttpResponse<String> r = httpGet("/api/health", goodCookie());

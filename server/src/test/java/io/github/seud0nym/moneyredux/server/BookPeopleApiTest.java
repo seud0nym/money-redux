@@ -75,6 +75,7 @@ class BookPeopleApiTest {
   private static final Set<String> NO_BOOK_ROUTES =
       Set.of(
           "GET /api/health",
+          "GET /api/session",
           "GET /api/about",
           "GET /api/books",
           "POST /api/books",

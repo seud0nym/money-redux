@@ -511,6 +511,7 @@ class SeveralBooksApiTest {
       ok(get(path, null));
       ok(get(path, UNKNOWN_ID));
     }
+    assertEquals(204, get("/api/session", UNKNOWN_ID).status());
     JsonNode list = apiBooks();
     assertFalse(list.required("oneAtATime").asBoolean());
     assertEquals(2, list.required("books").size());

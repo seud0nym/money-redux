@@ -304,6 +304,7 @@ public final class ServerApp {
             SignInHandler.install(cfg, signIn, books, log);
           }
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
+          cfg.routes.get(SessionCheckHandler.PATH, SessionCheckHandler::get);
           cfg.routes.get(AboutHandler.PATH, AboutHandler::get);
           if (books != null) {
             cfg.appData(BOOKS, books);

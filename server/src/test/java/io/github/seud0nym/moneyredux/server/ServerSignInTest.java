@@ -40,10 +40,14 @@ import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -638,7 +642,7 @@ class ServerSignInTest {
     for (String cookie : new String[] {null, forged}) {
       for (String path :
           List.of(
-              "/api/health",
+              "/api/session",
               "/api/about",
               "/api/openapi.json",
               "/api/settings",
@@ -654,6 +658,53 @@ class ServerSignInTest {
     }
     assertEquals(200, get("/", null).status());
     assertEquals(200, get("/register", null).status());
+  }
+
+  @Test
+  void healthAnswersAnyoneTheSameWithoutASession() throws Exception {
+    startWithPlainBook();
+    String ended = firstAccount();
+    assertEquals(200, post("/api/sign-out", null, ended).status());
+    String expired = signIn(ALICE, PW);
+    millis += 13 * HOUR;
+    String live = signIn(ALICE, PW);
+    String forged = "mr_session_" + app.port() + "=CANARY_FORGED_TOKEN";
+    for (String cookie : new String[] {null, forged, ended, expired, live}) {
+      Resp r = get("/api/health", cookie);
+      assertEquals(200, r.status(), r.body());
+      assertEquals(
+          Set.of("status", "mode"),
+          r.json().properties().stream().map(Map.Entry::getKey).collect(Collectors.toSet()));
+      assertEquals("ok", r.json().get("status").asText());
+      assertEquals("server", r.json().get("mode").asText());
+      assertEquals(Optional.empty(), r.headers().firstValue("set-cookie"));
+      assertEquals(Optional.empty(), r.headers().firstValue(SignIn.SESSION_HEADER));
+    }
+    for (String cookie : new String[] {null, forged, ended, expired}) {
+      assertError(get("/api/session", cookie), 401, "UNAUTHORIZED");
+    }
+    assertEquals(204, get("/api/session", live).status());
+  }
+
+  @Test
+  void healthKeepsTheHostAndOriginRules() throws Exception {
+    startWithPlainBook();
+    String self = "127.0.0.1:" + app.port();
+    assertEquals(200, RawRequest.get(app.port(), "/api/health", self).status());
+    assertEquals(403, RawRequest.get(app.port(), "/api/health", "evil.example").status());
+    // The Origin rule is for what can change something, and the open path lets none of it by.
+    assertEquals(
+        403,
+        RawRequest.send(
+                app.port(),
+                "POST",
+                "/api/health",
+                self,
+                null,
+                null,
+                "Origin",
+                "http://evil.example")
+            .status());
   }
 
   // ---- users -----------------------------------------------------------------------------------
@@ -810,7 +861,7 @@ class ServerSignInTest {
     assertClosedForSessionEnd(elsewhere);
     assertEquals(401, status(aliceAgain));
     // A window's poll, sent before the new cookie reached the browser, is not refused.
-    assertEquals(200, get("/api/health", alice).status());
+    assertEquals(204, get("/api/session", alice).status());
     // Soon a copy of the cookie from before the change is of no more use.
     millis += Sessions.RENEWED_GRACE.toMillis();
     assertEquals(401, status(alice));
@@ -911,11 +962,12 @@ class ServerSignInTest {
   }
 
   @Test
-  void healthChecksAndWebSocketUpgradesDoNotRenewASession() throws Exception {
+  void sessionChecksHealthChecksAndWebSocketUpgradesDoNotRenewASession() throws Exception {
     startWithPlainBook();
     String polled = firstAccount();
     String upgraded = signIn(ALICE, PW);
     millis += 11 * HOUR;
+    assertEquals(204, get("/api/session", polled).status());
     assertEquals(200, get("/api/health", polled).status());
     connect(upgraded).ws.abort();
     millis += HOUR + 1000;

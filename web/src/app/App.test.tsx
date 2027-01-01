@@ -56,7 +56,7 @@ vi.mock('../api/client', () => ({
           prevCursor: null,
           nextCursor: null,
         }
-      return { data, error: undefined }
+      return { data, error: undefined, response: { ok: true } }
     }),
   },
 }))

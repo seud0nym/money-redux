@@ -105,7 +105,7 @@ in `books/` when the list was made again.
   book, until you use one again.
 - **A request names its book** by id in the header `X-MoneyRedux-Book`, and a WebSocket in its address
   (`/api/ws?book=<id>`). With a single book neither is needed, so scripts written for one go on working. With more, a
-  request that names none answers 400 `BOOK_NOT_NAMED`. On a server only the books you may open count. `/api/books`, `/api/health`, `/api/about` and the sign-in are for no
+  request that names none answers 400 `BOOK_NOT_NAMED`. On a server only the books you may open count. `/api/books`, `/api/health`, `/api/session`, `/api/about` and the sign-in are for no
   book and ignore it.
 - **An import's working files** are in `import-tmp/<id>/` in the data folder, and one import runs at a time in the whole
   server (409 `IMPORT_ELSEWHERE`).
@@ -370,8 +370,9 @@ an OIDC provider if one is set (Single sign-on, below). Code:
   receives this app's session cookie and could use it. Give the app its own name in the proxy (such as
   `money.example.lan`), unless you trust everything else on that name.
 - **One server per data folder.** A second one, even with another book, logs `server.data_dir_in_use` and exits.
-- **Monitoring.** `GET /api/sign-in` answers 200 without a session; `GET /api/health` and every other `/api/` route
-  answer 401. A script signs in with `POST /api/sign-in` (`{"name": …, "password": …}`) and sends the cookie it gets.
+- **Monitoring.** Point a monitor at `GET /api/health`: it answers 200 with `status` and `mode` without a session
+  (the network, `Host` and `Origin` rules still apply). Every other `/api/` route, except those needed to sign in,
+  answers 401. A script signs in with `POST /api/sign-in` (`{"name": …, "password": …}`) and sends the cookie it gets.
 - **Several tabs, one cookie.** The web app sends the `X-MoneyRedux-Session` of the first answer it got with every request,
   and one that is not the cookie's gives 401: another tab has signed in since. A script can leave it out.
 

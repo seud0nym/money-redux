@@ -16,7 +16,7 @@ vi.mock('../api/client', () => ({
         data = { state: 'UNLOCKED', encrypted: true, secretsAllowed: true }
       else if (path === '/api/accounts') data = { groups: [], accounts: [] }
       else if (path === '/api/bills') data = { bills: [] }
-      return { data, error: undefined }
+      return { data, error: undefined, response: { ok: true } }
     }),
   },
 }))
