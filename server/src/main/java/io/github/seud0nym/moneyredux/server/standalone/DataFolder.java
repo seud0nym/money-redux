@@ -11,8 +11,19 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserPrincipal;
+import java.nio.file.attribute.UserPrincipalLookupService;
+import java.nio.file.attribute.UserPrincipalNotFoundException;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -27,6 +38,22 @@ public final class DataFolder {
    * crash files (D18.7). Never the log folder: logs are safe to share and crash files are not.
    */
   public static final String CRASH_FOLDER = "crash";
+
+  /**
+   * The rights that let an entry's principal change what is in the folder, or who may. For a
+   * folder, {@code WRITE_DATA} is also {@code ADD_FILE}, and {@code APPEND_DATA} is also {@code
+   * ADD_SUBDIRECTORY}.
+   */
+  private static final Set<AclEntryPermission> WRITE_RIGHTS =
+      Set.of(
+          AclEntryPermission.WRITE_DATA,
+          AclEntryPermission.APPEND_DATA,
+          AclEntryPermission.DELETE_CHILD,
+          AclEntryPermission.WRITE_ACL,
+          AclEntryPermission.WRITE_OWNER);
+
+  /** SYSTEM, Administrators and CREATOR OWNER: Windows' usual entries, by SID. */
+  private static final List<String> TRUSTED_SIDS = List.of("S-1-5-18", "S-1-5-32-544", "S-1-3-0");
 
   private DataFolder() {}
 
@@ -74,9 +101,8 @@ public final class DataFolder {
    * is never changed: if group or others can write to it, startup stops. Neither is a default path
    * that is a symbolic link: its target is checked in the same way.
    *
-   * <p>Where the file system has no POSIX permissions (Windows), a configured folder that already
-   * exists is not checked: its ACL normally grants SYSTEM and Administrators too, so there is no
-   * simple owner-only test.
+   * <p>With ACLs (Windows), "others" is any principal with an entry that allows writing, apart from
+   * the folder's owner, the account this process runs as, SYSTEM, Administrators and CREATOR OWNER.
    *
    * @param configured whether the folder came from {@code --data-dir}, its environment variable or
    *     the properties file, rather than the per-user default
@@ -116,13 +142,8 @@ public final class DataFolder {
         OwnerOnly.restrict(dir);
         return;
       }
-      if (!allowShared && dir.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-        Set<PosixFilePermission> perms = Files.getPosixFilePermissions(dir);
-        if (perms.contains(PosixFilePermission.GROUP_WRITE)
-            || perms.contains(PosixFilePermission.OTHERS_WRITE)) {
-          throw new ConfigException(
-              ConfigException.Reason.DATA_DIR_NOT_PRIVATE, ConfigKey.DATA_DIR);
-        }
+      if (!allowShared && othersCanWrite(dir)) {
+        throw new ConfigException(ConfigException.Reason.DATA_DIR_NOT_PRIVATE, ConfigKey.DATA_DIR);
       }
     } catch (IOException | RuntimeException e) {
       // Report the setting, never the path or the exception's message. RuntimeException covers
@@ -130,5 +151,53 @@ public final class DataFolder {
       // default handler and print their message.
       throw new ConfigException(ConfigException.Reason.DATA_DIR_UNUSABLE, ConfigKey.DATA_DIR);
     }
+  }
+
+  /** False where the file system has neither POSIX permissions nor ACLs: nothing can be told. */
+  private static boolean othersCanWrite(Path dir) throws IOException {
+    Set<String> views = dir.getFileSystem().supportedFileAttributeViews();
+    if (views.contains("posix")) {
+      Set<PosixFilePermission> perms = Files.getPosixFilePermissions(dir);
+      return perms.contains(PosixFilePermission.GROUP_WRITE)
+          || perms.contains(PosixFilePermission.OTHERS_WRITE);
+    }
+    if (!views.contains("acl")) {
+      return false;
+    }
+    return grantsWriteBeyond(
+        Files.getFileAttributeView(dir, AclFileAttributeView.class).getAcl(), trusted(dir));
+  }
+
+  /** Whether an entry allows a principal outside {@code trusted} to write. */
+  static boolean grantsWriteBeyond(List<AclEntry> acl, Set<UserPrincipal> trusted) {
+    return acl.stream()
+        .anyMatch(
+            e ->
+                e.type() == AclEntryType.ALLOW
+                    && !trusted.contains(e.principal())
+                    && !Collections.disjoint(e.permissions(), WRITE_RIGHTS));
+  }
+
+  /**
+   * Who may write to a data folder on Windows. The process's own account is one: a folder's owner
+   * can be Administrators, as for one made by an elevated program, with the user named in an entry.
+   * An account that cannot be found is left out, so its entry is refused.
+   */
+  private static Set<UserPrincipal> trusted(Path dir) throws IOException {
+    UserPrincipalLookupService accounts = dir.getFileSystem().getUserPrincipalLookupService();
+    Set<UserPrincipal> trusted = new HashSet<>();
+    trusted.add(Files.getOwner(dir));
+    for (String sid : TRUSTED_SIDS) {
+      WindowsAccounts.bySid(sid, accounts).ifPresent(trusted::add);
+    }
+    Optional<String> user = ProcessHandle.current().info().user();
+    if (user.isPresent()) {
+      try {
+        trusted.add(accounts.lookupPrincipalByName(user.get()));
+      } catch (UserPrincipalNotFoundException e) {
+        // Left out.
+      }
+    }
+    return trusted;
   }
 }
