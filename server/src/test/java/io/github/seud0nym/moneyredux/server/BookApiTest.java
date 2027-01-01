@@ -50,6 +50,9 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class BookApiTest {
 
+  /** An issuance id that no first step answered. */
+  private static final String NO_ISSUANCE = "none-issued";
+
   private static final String PASSWORD = "CANARY_PASSWORD_4d2e";
   private static final String WRONG_PASSWORD = "CANARY_WRONG_PASSWORD_91bc";
   private static final String CANARY_DIR = "CANARY_BOOK_API_DIR_3a9f";
@@ -212,6 +215,17 @@ class BookApiTest {
     return post("/api/book/setup/key", "{\"password\":" + quote(PASSWORD) + "}");
   }
 
+  /** Setup's second step, for the key that {@code key} (its first step) answered. */
+  private Resp confirmSetup(Resp key, String lastGroup) throws Exception {
+    return confirmSetup(key.json().required("issuanceId").asText(), lastGroup);
+  }
+
+  private Resp confirmSetup(String issuanceId, String lastGroup) throws Exception {
+    return post(
+        "/api/book/setup/encrypted",
+        "{\"issuanceId\":" + quote(issuanceId) + ",\"lastGroup\":" + quote(lastGroup) + "}");
+  }
+
   private void assertError(Resp r, int status, String code) throws Exception {
     assertEquals(status, r.status(), r.body());
     assertEquals(code, r.json().get("code").asText());
@@ -340,17 +354,11 @@ class BookApiTest {
 
     String lastGroup = recovery.substring(recovery.length() - 4);
     String wrongGroup = (lastGroup.charAt(0) == 'A' ? 'B' : 'A') + lastGroup.substring(1);
-    assertError(
-        post("/api/book/setup/encrypted", "{\"lastGroup\":" + quote(wrongGroup) + "}"),
-        400,
-        "RECOVERY_NOT_CONFIRMED");
+    assertError(confirmSetup(key, wrongGroup), 400, "RECOVERY_NOT_CONFIRMED");
     assertFalse(Files.exists(file));
     assertState(get("/api/book/state"), "NO_BOOK", false);
 
-    Resp done =
-        post(
-            "/api/book/setup/encrypted",
-            "{\"lastGroup\":" + quote(lastGroup.toLowerCase(Locale.ROOT)) + "}");
+    Resp done = confirmSetup(key, lastGroup.toLowerCase(Locale.ROOT));
     assertState(done, "UNLOCKED", true);
     assertTrue(Files.isRegularFile(file));
     assertFalse(startsLikePlainSqlite(file), "the book file is encrypted");
@@ -369,6 +377,7 @@ class BookApiTest {
     String all = logged();
     assertFalse(all.contains(PASSWORD));
     assertFalse(all.contains(recovery));
+    assertFalse(all.contains(key.json().required("issuanceId").asText()));
     assertFalse(all.contains(CANARY_DIR));
   }
 
@@ -376,17 +385,35 @@ class BookApiTest {
   void setupEncryptedAcceptsTheRightLastGroupAfterAWrongOneBecauseSetupStaysPending()
       throws Exception {
     start(Mode.SERVER, tmp.resolve("retry.sqlite"));
-    String recovery = setupKey().json().get("recoveryKey").asText();
+    Resp key = setupKey();
+    String recovery = key.json().get("recoveryKey").asText();
     String lastGroup = recovery.substring(recovery.length() - 4);
     String wrong = (lastGroup.charAt(0) == 'A' ? 'B' : 'A') + lastGroup.substring(1);
-    assertError(
-        post("/api/book/setup/encrypted", "{\"lastGroup\":" + quote(wrong) + "}"),
-        400,
-        "RECOVERY_NOT_CONFIRMED");
-    assertState(
-        post("/api/book/setup/encrypted", "{\"lastGroup\":" + quote(lastGroup) + "}"),
-        "UNLOCKED",
-        true);
+    assertError(confirmSetup(key, wrong), 400, "RECOVERY_NOT_CONFIRMED");
+    assertState(confirmSetup(key, lastGroup), "UNLOCKED", true);
+  }
+
+  /**
+   * Two windows begin a setup, and their keys end in the same group: what the first window then
+   * types is right for the second one's key too.
+   */
+  @Test
+  void setupEncryptedRefusesTheKeyOfAnEarlierStepOneEvenWithTheLatestKeysLastGroup()
+      throws Exception {
+    Path file = tmp.resolve("two-windows.sqlite");
+    start(Mode.SERVER, file);
+    Resp first = setupKey();
+    Resp second = setupKey();
+    String recovery = second.json().get("recoveryKey").asText();
+    String group = recovery.substring(recovery.length() - 4);
+
+    assertError(confirmSetup(first, group), 409, "RECOVERY_KEY_SUPERSEDED");
+    assertFalse(Files.exists(file), "nothing is made for the earlier key");
+
+    // The refusal leaves the later setup to be finished.
+    assertState(confirmSetup(second, group), "UNLOCKED", true);
+    restart();
+    assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
   }
 
   @Test
@@ -394,13 +421,11 @@ class BookApiTest {
     Path file = tmp.resolve("stray-keys.sqlite");
     Files.writeString(KeyFile.pathFor(file), "CANARY_UNRELATED_FILE_c41e");
     start(Mode.SERVER, file);
-    String recovery = setupKey().json().get("recoveryKey").asText();
+    Resp key = setupKey();
+    String recovery = key.json().get("recoveryKey").asText();
     String lastGroup = recovery.substring(recovery.length() - 4);
 
-    assertState(
-        post("/api/book/setup/encrypted", "{\"lastGroup\":" + quote(lastGroup) + "}"),
-        "UNLOCKED",
-        true);
+    assertState(confirmSetup(key, lastGroup), "UNLOCKED", true);
 
     assertEquals("CANARY_UNRELATED_FILE_c41e", Files.readString(Rekey.unusedKeyFilePathFor(file)));
     restart();
@@ -413,8 +438,7 @@ class BookApiTest {
   void setupEncryptedWithoutSetupKeyFirstIs409SetupNotStarted() throws Exception {
     Path file = tmp.resolve("nokey.sqlite");
     start(Mode.SERVER, file);
-    assertError(
-        post("/api/book/setup/encrypted", "{\"lastGroup\":\"ABCD\"}"), 409, "SETUP_NOT_STARTED");
+    assertError(confirmSetup(NO_ISSUANCE, "ABCD"), 409, "SETUP_NOT_STARTED");
     assertFalse(Files.exists(file));
   }
 
@@ -445,7 +469,7 @@ class BookApiTest {
   void setupRoutesAnswer409BookExistsWhenAPlainBookIsThere() throws Exception {
     start(Mode.SERVER, plainBook("exists.sqlite"));
     assertError(setupKey(), 409, "BOOK_EXISTS");
-    assertError(post("/api/book/setup/encrypted", "{\"lastGroup\":\"ABCD\"}"), 409, "BOOK_EXISTS");
+    assertError(confirmSetup(NO_ISSUANCE, "ABCD"), 409, "BOOK_EXISTS");
     assertError(
         post("/api/book/setup/plain", "{\"confirmNotEncrypted\":true}"), 409, "BOOK_EXISTS");
   }
@@ -463,13 +487,9 @@ class BookApiTest {
   void aPasswordSetAtSetupIsInNeitherTheBookNorTheKeyFileInTheClear() throws Exception {
     Path file = tmp.resolve("clear.sqlite");
     start(Mode.SERVER, file);
-    String recovery = setupKey().json().get("recoveryKey").asText();
-    assertState(
-        post(
-            "/api/book/setup/encrypted",
-            "{\"lastGroup\":" + quote(recovery.substring(recovery.length() - 4)) + "}"),
-        "UNLOCKED",
-        true);
+    Resp key = setupKey();
+    String recovery = key.json().get("recoveryKey").asText();
+    assertState(confirmSetup(key, recovery.substring(recovery.length() - 4)), "UNLOCKED", true);
     byte[] needle = PASSWORD.getBytes(StandardCharsets.UTF_8);
     for (Path f : new Path[] {file, KeyFile.pathFor(file)}) {
       assertEquals(-1, indexOf(Files.readAllBytes(f), needle));
@@ -871,17 +891,20 @@ class BookApiTest {
         List.of(
             "[]",
             "{}",
-            "{\"lastGroup\":\"\"}",
-            "{\"lastGroup\":5}",
-            "{\"lastGroup\":\"CANARY_GROUP_BODY\",\"extra\":1}",
+            "{\"issuanceId\":\"x\"}",
+            "{\"lastGroup\":\"CANARY_GROUP_BODY\"}",
+            "{\"issuanceId\":\"\",\"lastGroup\":\"CANARY_GROUP_BODY\"}",
+            "{\"issuanceId\":\"x\",\"lastGroup\":\"\"}",
+            "{\"issuanceId\":\"x\",\"lastGroup\":5}",
+            "{\"issuanceId\":\"x\",\"lastGroup\":\"CANARY_GROUP_BODY\",\"extra\":1}",
             "{\"group\":\"CANARY_GROUP_BODY\"}",
-            "{\"lastGroup\":\"CANARY_GROUP_BODY\"",
+            "{\"issuanceId\":\"x\",\"lastGroup\":\"CANARY_GROUP_BODY\"",
             "CANARY_GROUP_BODY"),
         "CANARY_GROUP_BODY");
     assertInvalidRequests(
         "/api/book/setup/encrypted",
         "text/plain",
-        List.of("{\"lastGroup\":\"CANARY_GROUP_BODY\"}"),
+        List.of("{\"issuanceId\":\"x\",\"lastGroup\":\"CANARY_GROUP_BODY\"}"),
         "CANARY_GROUP_BODY");
   }
 
@@ -991,9 +1014,11 @@ class BookApiTest {
             false,
             null)) {
       h.onChange(s -> heard.add(s.state().name()));
-      char[] key = h.beginEncryptedSetup(PasswordKey.utf8Nfc(PASSWORD));
+      BookHolder.Issued issued = h.beginEncryptedSetup(PasswordKey.utf8Nfc(PASSWORD));
+      char[] key = issued.recoveryKey();
       char[] last = Arrays.copyOfRange(key, key.length - 4, key.length);
-      assertThrows(IllegalStateException.class, () -> h.finishEncryptedSetup(last));
+      assertThrows(
+          IllegalStateException.class, () -> h.finishEncryptedSetup(issued.issuanceId(), last));
 
       assertStatus(BookState.LOCKED, true, h.status());
       assertEquals(List.of("LOCKED"), heard, "every window is told to show the unlock screen");

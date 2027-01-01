@@ -442,7 +442,9 @@ describe('ImportPage', () => {
 
     it('asks for the password again, and shows the recovery key before it encrypts', async () => {
       info(done(true))
-      post.mockResolvedValueOnce({ data: { recoveryKey: 'CANARY-AAAA-BBBB-CCCC' } })
+      post.mockResolvedValueOnce({
+        data: { recoveryKey: 'CANARY-AAAA-BBBB-CCCC', issuanceId: 'synthetic' },
+      })
       renderPage(false, client({ encrypted: false }))
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: 'Encrypt this book' }))

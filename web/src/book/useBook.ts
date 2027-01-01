@@ -687,6 +687,18 @@ export function useLock() {
 }
 
 /**
+ * A new recovery key, still to be confirmed, and the id of its issuance. Step 2 sends the id back, so
+ * that it finishes the change whose key this window showed, never one begun later in another window.
+ */
+export interface IssuedKey {
+  recoveryKey: string
+  issuanceId: string
+}
+
+/** What step 2 of a setup, an encrypt or a rotation sends: the key's last group is part of it. */
+type Confirmation = { issuanceId: string; lastGroup: string }
+
+/**
  * Setup, step 1: the password chosen; answers the recovery key, which the caller copies into
  * component state and then resets the mutation, so the mutation cache does not keep it.
  */
@@ -694,12 +706,12 @@ export function useBeginSetup() {
   return useMutation({
     ...ALWAYS,
     ...SECRET_MUTATION,
-    mutationFn: async (password: Secret) => {
+    mutationFn: async (password: Secret): Promise<IssuedKey> => {
       const { data, error } = await api.POST('/api/book/setup/key', {
         body: { password: password.take() },
       })
-      if (error || !data?.recoveryKey) throw apiError(error)
-      return data.recoveryKey
+      if (error || !data?.recoveryKey || !data.issuanceId) throw apiError(error)
+      return { recoveryKey: data.recoveryKey, issuanceId: data.issuanceId }
     },
   })
 }
@@ -709,8 +721,10 @@ export function useBeginSetup() {
  * part of the key, so the mutation is forgotten as soon as nothing shows it.
  */
 export function useFinishSetup() {
-  return useStateChange(async (lastGroup: string) => {
-    const { data, error } = await api.POST('/api/book/setup/encrypted', { body: { lastGroup } })
+  return useStateChange(async ({ issuanceId, lastGroup }: Confirmation) => {
+    const { data, error } = await api.POST('/api/book/setup/encrypted', {
+      body: { issuanceId, lastGroup },
+    })
     if (error || !data) throw apiError(error)
     return data
   }, SECRET_MUTATION)
@@ -830,12 +844,12 @@ export function useBeginEncrypt() {
   return useMutation({
     ...ALWAYS,
     ...SECRET_MUTATION,
-    mutationFn: async (password: Secret) => {
+    mutationFn: async (password: Secret): Promise<IssuedKey> => {
       const { data, error } = await api.POST('/api/book/encrypt/key', {
         body: { password: password.take() },
       })
-      if (error || !data?.recoveryKey) throw apiError(error)
-      return data.recoveryKey
+      if (error || !data?.recoveryKey || !data.issuanceId) throw apiError(error)
+      return { recoveryKey: data.recoveryKey, issuanceId: data.issuanceId }
     },
   })
 }
@@ -846,8 +860,8 @@ export function useBeginEncrypt() {
  */
 export function useFinishEncrypt() {
   const client = useQueryClient()
-  return useStateChange(async (lastGroup: string) => {
-    const { data, error } = await api.POST('/api/book/encrypt', { body: { lastGroup } })
+  return useStateChange(async ({ issuanceId, lastGroup }: Confirmation) => {
+    const { data, error } = await api.POST('/api/book/encrypt', { body: { issuanceId, lastGroup } })
     return reportRekey(client, data, error, 'encrypted')
   }, KEY_CHANGE)
 }
@@ -866,9 +880,10 @@ export function useBeginRotate() {
       const { data, error } = await api.POST('/api/book/rotate/key', {
         body: { password: password.take() },
       })
-      if (error || !data?.recoveryKey) throw apiError(error)
+      if (error || !data?.recoveryKey || !data.issuanceId) throw apiError(error)
       return {
         recoveryKey: data.recoveryKey,
+        issuanceId: data.issuanceId,
         machineKeyDropped: data.machineKeyDropped === true,
         signInUnlockDropped: data.signInUnlockDropped === true,
       }
@@ -883,8 +898,14 @@ export function useBeginRotate() {
 export function useFinishRotate() {
   const client = useQueryClient()
   return useStateChange(
-    async ({ lastGroup, machineKeyDropped }: { lastGroup: string; machineKeyDropped: boolean }) => {
-      const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
+    async ({
+      issuanceId,
+      lastGroup,
+      machineKeyDropped,
+    }: Confirmation & { machineKeyDropped: boolean }) => {
+      const { data, error } = await api.POST('/api/book/rotate', {
+        body: { issuanceId, lastGroup },
+      })
       return reportRekey(client, data, error, 'rotated', machineKeyDropped)
     },
     KEY_CHANGE,

@@ -469,15 +469,17 @@ class NewBookApiTest {
   void anEncryptedNewBookStaysNewOverLockAndUnlockUntilItIsNamed() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     start(tmp.resolve("enc.sqlite"));
-    String key =
-        ok(post("/api/book/setup/key", "{\"password\":\"" + PASSWORD + "\"}"))
-            .get("recoveryKey")
-            .asText();
+    JsonNode begun = ok(post("/api/book/setup/key", "{\"password\":\"" + PASSWORD + "\"}"));
+    String key = begun.required("recoveryKey").asText();
     JsonNode made =
         ok(
             post(
                 "/api/book/setup/encrypted",
-                "{\"lastGroup\":\"" + key.substring(key.length() - 4) + "\"}"));
+                "{\"issuanceId\":\""
+                    + begun.required("issuanceId").asText()
+                    + "\",\"lastGroup\":\""
+                    + key.substring(key.length() - 4)
+                    + "\"}"));
     assertTrue(made.required("newBook").asBoolean());
 
     assertFalse(ok(post("/api/book/lock", null)).required("newBook").asBoolean());

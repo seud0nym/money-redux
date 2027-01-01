@@ -276,7 +276,12 @@ class SeveralMachineKeysTest {
         send("POST", "/api/book/rotate/key", id, "{\"password\":\"" + PASSWORD + "\"}");
     String recovery = begun.required("recoveryKey").asText();
     String group = recovery.substring(recovery.length() - 4);
-    send("POST", "/api/book/rotate", id, "{\"lastGroup\":\"" + group + "\"}");
+    String issuanceId = begun.required("issuanceId").asText();
+    send(
+        "POST",
+        "/api/book/rotate",
+        id,
+        "{\"issuanceId\":\"" + issuanceId + "\",\"lastGroup\":\"" + group + "\"}");
     assertFalse(logged().contains(recovery), "the recovery key in the log");
     return begun.required("machineKeyDropped").booleanValue();
   }

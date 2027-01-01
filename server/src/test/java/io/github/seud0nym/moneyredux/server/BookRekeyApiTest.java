@@ -67,6 +67,10 @@ class BookRekeyApiTest {
   private final Log log = Log.consoleOnly(new PrintStream(logBuffer, true, UTF_8));
   private final HttpClient http = HttpClient.newHttpClient();
   private final List<String> secrets = new ArrayList<>();
+
+  /** The issuance of the last key {@link #shown}: what its window sends back. */
+  private String issuanceId = "none-issued";
+
   private Path bookFile;
   private BookHolder holder;
   private Javalin app;
@@ -201,8 +205,13 @@ class BookRekeyApiTest {
     return post("/api/book/encrypt/key", "{\"password\":" + q(PASSWORD) + "}");
   }
 
+  /** Step 2 for the key last {@link #shown}. */
   private Resp finish(String path, String lastGroup) throws Exception {
-    return post(path, "{\"lastGroup\":" + q(lastGroup) + "}");
+    return finish(path, issuanceId, lastGroup);
+  }
+
+  private Resp finish(String path, String issuance, String lastGroup) throws Exception {
+    return post(path, "{\"issuanceId\":" + q(issuance) + ",\"lastGroup\":" + q(lastGroup) + "}");
   }
 
   private Resp beginRotate() throws Exception {
@@ -255,7 +264,7 @@ class BookRekeyApiTest {
     assertEquals("no-store", r.headers().firstValue("Cache-Control").orElse(""));
   }
 
-  /** A key shown by a route: remembered, and forbidden in the logs. */
+  /** A key shown by a route: remembered, as is its issuance, and both forbidden in the logs. */
   private String shown(Resp r) throws Exception {
     assertEquals(200, r.status(), r.body());
     assertNoStore(r);
@@ -263,6 +272,11 @@ class BookRekeyApiTest {
     secrets.add(recovery);
     secrets.add(recovery.replace("-", ""));
     secrets.add(HexFormat.of().formatHex(RecoveryKey.parse(recovery)));
+    // Showing the recovery key again issues nothing.
+    if (r.json().has("issuanceId")) {
+      issuanceId = r.json().get("issuanceId").asText();
+      secrets.add(issuanceId);
+    }
     return recovery;
   }
 
@@ -504,6 +518,120 @@ class BookRekeyApiTest {
     assertState(unlockWithRecoveryKey(newRecovery), "UNLOCKED", true);
     assertState(post("/api/book/lock", null), "LOCKED", true);
     assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  /**
+   * Two windows begin the same change, and their keys end in the same group: what the first window
+   * then types is right for the second one's key too. It must not commit that key.
+   */
+  @Test
+  void anEncryptIsNotFinishedWithTheIssuanceOfAnEarlierStepOne() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path file = plainBook("two-windows-encrypt.sqlite");
+    start(file);
+    shown(beginEncrypt());
+    String first = issuanceId;
+    String recovery = shown(beginEncrypt());
+    String second = issuanceId;
+
+    assertError(
+        finish("/api/book/encrypt", first, lastGroup(recovery)), 409, "RECOVERY_KEY_SUPERSEDED");
+    assertState(get("/api/book/state"), "UNLOCKED", false);
+    assertTrue(startsLikePlainSqlite(file), "nothing is encrypted for the earlier key");
+
+    // The refusal leaves the later change to be finished.
+    assertState(finish("/api/book/encrypt", second, lastGroup(recovery)), "UNLOCKED", true);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
+    assertNothingLogged();
+  }
+
+  @Test
+  void aRotationIsNotFinishedWithTheIssuanceOfAnEarlierStepOne() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("two-windows-rotate.sqlite");
+    byte[] oldKey = encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    shown(beginRotate());
+    String first = issuanceId;
+    String recovery = shown(beginRotate());
+    String second = issuanceId;
+
+    assertError(
+        finish("/api/book/rotate", first, lastGroup(recovery)), 409, "RECOVERY_KEY_SUPERSEDED");
+    assertTrue(Book.keyOpens(file, oldKey), "the book keeps its key");
+
+    assertState(finish("/api/book/rotate", second, lastGroup(recovery)), "UNLOCKED", true);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
+    assertNothingLogged();
+  }
+
+  @Test
+  void stepTwoWithoutAnIssuanceIsRefusedAndLeavesTheChangePending() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("no-issuance.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    String recovery = shown(beginRotate());
+    String body = "{\"lastGroup\":" + q(lastGroup(recovery)) + "}";
+    assertError(post("/api/book/rotate", body), 400, "INVALID_REQUEST");
+    assertError(post("/api/book/encrypt", body), 400, "INVALID_REQUEST");
+    assertState(finish("/api/book/rotate", lastGroup(recovery)), "UNLOCKED", true);
+  }
+
+  @Test
+  void aRequestRefusedForItsPasswordLeavesAnotherWindowsPendingRotation() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("rotate-refused.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    String recovery = shown(beginRotate());
+    String wrong = "{\"password\":" + q(WRONG_PASSWORD) + "}";
+    assertError(post("/api/book/rotate/key", wrong), 401, "UNLOCK_FAILED");
+    assertError(decrypt(WRONG_PASSWORD, "true"), 401, "UNLOCK_FAILED");
+    assertError(
+        changePasswordWithRecoveryKey("CANARY-NOT-A-KEY", NEW_PASSWORD),
+        400,
+        "RECOVERY_KEY_INVALID");
+    assertState(finish("/api/book/rotate", lastGroup(recovery)), "UNLOCKED", true);
+    assertNothingLogged();
+  }
+
+  @Test
+  void aPasswordChangeRefusedLeavesAPendingRotationAndOneMadeDropsIt() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("rotate-password.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    String recovery = shown(beginRotate());
+    assertError(changePasswordWithPassword(WRONG_PASSWORD, NEW_PASSWORD), 401, "UNLOCK_FAILED");
+    // Still pending: a wrong group is told apart from a change that was dropped.
+    assertError(finish("/api/book/rotate", wrongGroup(recovery)), 400, "RECOVERY_NOT_CONFIRMED");
+
+    assertState(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), "UNLOCKED", true);
+    // The pending wraps were made with the password just replaced.
+    assertError(finish("/api/book/rotate", lastGroup(recovery)), 409, "SETUP_NOT_STARTED");
+    assertNothingLogged();
+  }
+
+  @Test
+  void aRemovalOfEncryptionThatFailsLeavesAPendingRotation() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("rotate-decrypt-failed.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    String recovery = shown(beginRotate());
+    Path inside = blockTheCopyDuringTheNextRekey(file);
+    assertError(decrypt(PASSWORD, "true"), 500, "BOOK_REKEY_PLAIN_COPY_LEFT");
+    Files.delete(inside);
+    blockNoMore = true;
+
+    assertState(finish("/api/book/rotate", lastGroup(recovery)), "UNLOCKED", true);
     assertServesData();
     assertNothingLogged();
   }
