@@ -636,13 +636,15 @@ class ImportApiTest {
       socket.getOutputStream().flush();
     }
 
-    /** Sends the body and returns the answer's status line. */
+    /** Sends the body and returns the answer's status line. Closes the connection. */
     String send() throws IOException {
       socket.getOutputStream().write(body);
       socket.getOutputStream().flush();
-      return new BufferedReader(
-              new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII))
-          .readLine();
+      try (BufferedReader answer =
+          new BufferedReader(
+              new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII))) {
+        return answer.readLine();
+      }
     }
 
     @Override

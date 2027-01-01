@@ -93,6 +93,64 @@ class ScheduleRulesTest {
     assertEquals(1, closed.tally().get(Adjustment.SCHEDULE_ACCOUNT_CLOSED));
   }
 
+  /**
+   * The rows of the sample's twice-monthly estimated bill, with 3 payments: only the head counts
+   * them all.
+   */
+  private static BillProfile.Row revised(
+      long hbill, long st, String dt, long nextUnpaid, long max, long iinst) {
+    return new BillProfile.Row(
+        hbill, st, 3L, 2.0, dt + "T00:00:00", nextUnpaid, null, max, -1L, 9L, iinst, 10L, 3L, -1L);
+  }
+
+  private static Schedules.Schedule stageRevised(java.util.List<BillProfile.Row> rows) {
+    var tmpl =
+        new Transactions.Row(
+            10, 7L, "2026-11-01T00:00:00", "-12.00", null, -1L, null, 1L << 21, 0L, -1L);
+    return Schedules.transform(
+            rows,
+            java.util.List.of(tmpl),
+            java.util.List.of(),
+            java.util.List.of(),
+            java.util.Set.of(7L),
+            java.util.Set.of(),
+            java.util.Set.of(),
+            java.util.Set.of(),
+            LocalDate.of(2027, 1, 1))
+        .schedules()
+        .get(0);
+  }
+
+  @Test
+  void deletedBillWithLaterRowsIsNotActive() {
+    // As Money leaves it: the row not yet paid is gone, and the rest end at the payments made.
+    var deleted =
+        stageRevised(
+            java.util.List.of(
+                revised(9, 1, "2026-11-01", 3, 3, 0),
+                revised(10, 1, "2026-11-16", 1, 3, 1),
+                revised(11, 1, "2026-12-01", 1, 3, 2)));
+    assertEquals(false, deleted.active());
+    assertEquals(3, deleted.maxOccurrences());
+    assertEquals(3, deleted.occurrencesDone());
+  }
+
+  @Test
+  void billWithLaterRowsCountsThePaymentsOnItsHeadRow() {
+    for (long max : new long[] {-1, 4}) {
+      var live =
+          stageRevised(
+              java.util.List.of(
+                  revised(9, 1, "2026-11-01", 3, max, 0),
+                  revised(10, 1, "2026-11-16", 1, max, 1),
+                  revised(11, 1, "2026-12-01", 1, max, 2),
+                  revised(12, 3, "2026-12-16", 1, max, 3)));
+      assertEquals(true, live.active(), "limit " + max);
+      assertEquals(3, live.occurrencesDone(), "limit " + max);
+      assertEquals(LocalDate.of(2026, 12, 16), live.nextDueOn(), "limit " + max);
+    }
+  }
+
   @Test
   void estimatedScheduleAmountsAreRoundedToCents() {
     var tally = new Tally();

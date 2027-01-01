@@ -256,7 +256,14 @@ head row):
 - Next due (segment rule, checked against the next dates of all 33 bills in Money's list: 32 match): the row with the
   greatest `iinst` not above the head's `iinstNextUnpaid` carries the date of that occurrence. Advance from it by the
   remaining occurrences. Money records a date change as a new row starting at that occurrence. (Projecting from the
-  head row's date, as before, got 24 of 33.) Ended: `cInstMax` set and reached, or `dtMax` in the past.
+  head row's date, as before, got 24 of 33.) Ended: `cInstMax` set and reached by the **head's** `iinstNextUnpaid`, or
+  `dtMax` in the past. A later row's own `iinstNextUnpaid` is out of date (1 on the sample's estimated bill, which has
+  3 payments and 3 on its head row), so it never tells how many were paid.
+- Deleting a whole repeating bill in Money (verified on two edited copies of the synthetic sample, 2027-01-01):
+  - Never paid: its `BILL` row and its template go.
+  - Paid: its rows stay, every one with `cInstMax` set to the payments made (the head's `iinstNextUnpaid`), and `st` and
+    `dtMax` as they were. A row for an occurrence not yet paid goes, with its template. So it is an ended bill, like
+    one whose payments have run out. Seen on a bill with one row (11 payments) and one with later rows (3).
 - Active (in Money's bill list): not ended, next due not long past, and neither its account nor its transfer account
   is closed (a closed-account schedule is staged as inactive). On the real file this selects exactly the 33
   bills in Money's list, by frequency. The other schedules with status 1 are abandoned, with next due years ago.
