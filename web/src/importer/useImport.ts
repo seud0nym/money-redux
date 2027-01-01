@@ -28,6 +28,12 @@ export type ImportStatus = components['schemas']['ImportStatus']
 
 const KEY = ['import']
 
+/**
+ * The newest status that arrived while the window had not yet read the import info it belongs in.
+ * In the query cache, so that it goes with the rest of the book's data when the book closes.
+ */
+const EARLY_KEY = ['import', 'early-status']
+
 /** How far a run has got: a status of the same run never goes back. */
 function progress({ state, step }: ImportStatus) {
   if (state === 'IDLE') return 0
@@ -47,11 +53,19 @@ function newerStatus(known: ImportStatus | undefined, arrived: ImportStatus) {
   return ahead > 0 ? known : arrived
 }
 
-/** Takes a status that arrived, unless the window already knows a newer one. */
-function applyStatus(client: QueryClient, status: ImportStatus) {
-  client.setQueryData<ImportInfo>(KEY, (old) =>
-    old ? { ...old, status: newerStatus(old.status, status) } : old,
+/** The newest status the window knows. */
+function knownStatus(client: QueryClient) {
+  return (
+    client.getQueryData<ImportInfo>(KEY)?.status ?? client.getQueryData<ImportStatus>(EARLY_KEY)
   )
+}
+
+/** Takes a status that arrived, unless the window already knows a newer one. */
+function applyStatus(client: QueryClient, arrived: ImportStatus) {
+  const status = newerStatus(knownStatus(client), arrived)
+  const info = client.getQueryData<ImportInfo>(KEY)
+  if (info) client.setQueryData<ImportInfo>(KEY, { ...info, status })
+  else client.setQueryData<ImportStatus>(EARLY_KEY, status)
 }
 
 /**
@@ -103,7 +117,7 @@ export function useImportInfo() {
         void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== KEY[0] })
       }
       // Read again: the socket may have brought a newer status while this was on its way.
-      const known = client.getQueryData<ImportInfo>(KEY)?.status
+      const known = knownStatus(client)
       return data.status ? { ...data, status: newerStatus(known, data.status) } : data
     },
   })

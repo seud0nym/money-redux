@@ -675,6 +675,27 @@ describe('ImportPage', () => {
       await expectRunning()
     })
 
+    it.each([
+      ['RUNNING', running, 'Reading the Money file…'],
+      ['FAILED', { ...running, state: 'FAILED', step: null, reason: 'OUT_OF_MEMORY' }, /memory/],
+    ])(
+      'shows the %s of a run that started while the first read was on its way',
+      async (_, last, text) => {
+        vi.stubGlobal('WebSocket', FakeSocket)
+        let answer!: (v: unknown) => void
+        get.mockReturnValueOnce(new Promise((r) => (answer = r)))
+        renderPage(true)
+        for (const status of [running, last]) {
+          act(() =>
+            FakeSocket.last.onmessage?.({ data: JSON.stringify({ type: 'import', status }) }),
+          )
+        }
+        await act(async () => answer({ data: { marker, status: previous } }))
+        expect(await screen.findByText(text)).toBeInTheDocument()
+        expect(screen.queryByText(previousText)).not.toBeInTheDocument()
+      },
+    )
+
     it('takes the 202 after a late FAILED of the previous run', async () => {
       info(idle)
       const { send, respond } = await startUpload()
