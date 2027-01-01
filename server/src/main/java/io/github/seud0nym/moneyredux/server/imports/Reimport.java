@@ -1110,7 +1110,7 @@ final class Reimport {
     statements.put(SyncAction.MADE_UNFINISHED, app.unfinishedStatements());
     counts.put(STATEMENT, statements);
     app.removed().forEach((t, n) -> counts.get(t).put(SyncAction.APP_REMOVED, n));
-    List<String> appAccounts = appAccounts();
+    List<String> appAccounts = appAccounts(db);
     AppRemoval removal = app.removal(appAccounts);
     if (removal.total() > 0 && !Objects.equals(confirmed.removals(), removal.total())) {
       throw new ImportException(removal);
@@ -1357,7 +1357,7 @@ final class Reimport {
   }
 
   /** The names of the accounts made only in the app. */
-  private List<String> appAccounts() {
+  static List<String> appAccounts(DSLContext db) {
     return db.select(ACCOUNT.NAME)
         .from(ACCOUNT)
         .where(ACCOUNT.MNY_ID.isNull())

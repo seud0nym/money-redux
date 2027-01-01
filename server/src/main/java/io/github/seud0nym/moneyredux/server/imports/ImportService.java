@@ -158,6 +158,34 @@ public final class ImportService implements AutoCloseable {
   }
 
   /**
+   * How a run ended, as kept while its book is closed (locked, or being re-keyed): the status with
+   * no names in it, and whether it named accounts.
+   */
+  public record Outcome(ImportStatus status, boolean namedAccounts) {}
+
+  /** The last run's outcome, to keep for the book's next service; null if no run has ended. */
+  public synchronized Outcome outcome() {
+    if (!ImportStatus.DONE.equals(status.state()) && !ImportStatus.FAILED.equals(status.state())) {
+      return null;
+    }
+    return new Outcome(status.withAppAccounts(List.of()), status.namesAccounts());
+  }
+
+  /**
+   * Reports an earlier service's outcome for the same book, until a run starts. The names of
+   * accounts are read from the book again. Call before the service is used; listeners are not told.
+   */
+  public void restore(Outcome earlier) {
+    ImportStatus restored =
+        earlier.namedAccounts()
+            ? earlier.status().withAppAccounts(Reimport.appAccounts(book.dsl()))
+            : earlier.status();
+    synchronized (this) {
+      status = restored;
+    }
+  }
+
+  /**
    * Copies the file and starts the run.
    *
    * @param money the uploaded file's bytes

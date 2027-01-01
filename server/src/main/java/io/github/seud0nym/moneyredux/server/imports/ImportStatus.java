@@ -12,8 +12,9 @@ import java.util.Map;
  *
  * @param runNumber which run this describes: each has a higher number than every run before it, in
  *     any book and also before a restart, so that a window can ignore news of an older one. {@code
- *     IDLE} has a number of its own, higher than that of any run before the service was made. Not
- *     {@link Summary#importRunId}, which only a finished import has
+ *     IDLE} has a number of its own, higher than that of any run before the service was made. An
+ *     outcome kept across a lock keeps its run's number. Not {@link Summary#importRunId}, which
+ *     only a finished import has
  * @param state {@code IDLE} (nothing run yet), {@code RUNNING}, {@code DONE} or {@code FAILED}
  * @param step while running, {@code EXTRACTING} or {@code IMPORTING}; else null
  * @param reason when failed, an {@link ImportException.Reason} name ({@code OUT_OF_MEMORY} also
@@ -74,6 +75,38 @@ public record ImportStatus(
       // Account names are the user's: never in a log or an error, even by accident.
       return "Summary[]";
     }
+  }
+
+  /** Whether this carries names of accounts, in its result or its removal. */
+  boolean namesAccounts() {
+    return (result != null && !result.appAccounts().isEmpty())
+        || (removal != null && !removal.appAccounts().isEmpty());
+  }
+
+  /** This status with these names wherever it names accounts; an empty list takes them out. */
+  ImportStatus withAppAccounts(List<String> names) {
+    return new ImportStatus(
+        runNumber,
+        state,
+        step,
+        reason,
+        mnyId,
+        result == null
+            ? null
+            : new Summary(
+                result.importRunId(),
+                result.reimport(),
+                result.identityAdopted(),
+                result.checksPassed(),
+                result.counts(),
+                result.replacedAppEdits(),
+                result.synced(),
+                names,
+                result.moneyPassword()),
+        removal == null
+            ? null
+            : new AppRemoval(
+                removal.total(), removal.rows(), removal.unfinishedStatements(), names));
   }
 
   static ImportStatus idle(long runNumber) {

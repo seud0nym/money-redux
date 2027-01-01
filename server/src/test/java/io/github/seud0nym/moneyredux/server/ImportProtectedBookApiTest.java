@@ -537,6 +537,94 @@ class ImportProtectedBookApiTest {
     awaitListedByName();
   }
 
+  // ---- the outcome across a lock ---------------------------------------------------------------
+
+  @Test
+  void aFinishedImportsResultIsStillReportedAfterALockAndUnlock() throws Exception {
+    start();
+    importDone(same());
+    JsonNode before = info().get("status");
+    for (int i = 0; i < 2; i++) {
+      lock();
+      assertState(unlock(MONEY_PASSWORD), "UNLOCKED", true, true);
+      assertEquals(before, info().get("status"));
+    }
+    assertFalse(logged().contains("CANARY"), "nothing of the book in the log");
+  }
+
+  @Test
+  void aFailedImportsCodeIsStillReportedAfterALockAndUnlockButNotAfterARestart() throws Exception {
+    start();
+    importDone(same());
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    assertEquals(202, upload(reimport(MONEY_PASSWORD)).status());
+    JsonNode before = awaitFinished();
+    assertEquals("EXTRACT_FAILED", before.get("reason").asText(), before.toString());
+    lock();
+    assertState(unlock(MONEY_PASSWORD), "UNLOCKED", true, true);
+    assertEquals(before, info().get("status"));
+
+    restart();
+    assertState(unlock(MONEY_PASSWORD), "UNLOCKED", true, true);
+    assertEquals("IDLE", info().get("status").get("state").asText());
+    assertFalse(logged().contains("CANARY"), "nothing of the book in the log");
+  }
+
+  @Test
+  void theOutcomeIsForgottenOnceARestoreReplacesTheBook() throws Exception {
+    start();
+    importDone(same());
+    String secrets =
+        "{\"backupPassword\":\"CANARY_PASSWORD_BACKUP\",\"password\":\"" + MONEY_PASSWORD + "\"}";
+    HttpResponse<byte[]> backup =
+        http.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:" + app.port() + "/api/book/backup"))
+                .header("Content-Type", "application/json")
+                .header("X-MoneyRedux-Request", "1")
+                .POST(HttpRequest.BodyPublishers.ofString(secrets))
+                .build(),
+            HttpResponse.BodyHandlers.ofByteArray());
+    assertEquals(200, backup.statusCode());
+    lock();
+
+    ByteArrayOutputStream body = new ByteArrayOutputStream();
+    for (String[] field :
+        new String[][] {
+          {"backupPassword", "CANARY_PASSWORD_BACKUP"},
+          {"password", MONEY_PASSWORD},
+          {"confirmReplace", "locked"}
+        }) {
+      body.write(
+          ("--"
+                  + BOUNDARY
+                  + "\r\nContent-Disposition: form-data; name=\""
+                  + field[0]
+                  + "\"\r\n\r\n"
+                  + field[1]
+                  + "\r\n")
+              .getBytes(StandardCharsets.UTF_8));
+    }
+    body.write(
+        ("--"
+                + BOUNDARY
+                + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                + UPLOAD_NAME
+                + "\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+            .getBytes(StandardCharsets.UTF_8));
+    body.write(backup.body());
+    body.write(("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8));
+    Resp restored =
+        send(
+            "POST",
+            "/api/book/restore",
+            "multipart/form-data; boundary=" + BOUNDARY,
+            body.toByteArray());
+    assertEquals(200, restored.status(), restored.body());
+    assertEquals("UNLOCKED", restored.json().get("state").asText());
+    assertEquals("IDLE", info().get("status").get("state").asText());
+  }
+
   // ---- POST validation -------------------------------------------------------------------------
 
   @Test
