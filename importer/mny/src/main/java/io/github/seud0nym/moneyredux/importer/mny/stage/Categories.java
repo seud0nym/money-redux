@@ -68,7 +68,8 @@ public final class Categories {
   /**
    * One staging category. {@code depth} is 0 for top level. {@code grouping}: one of Money's two
    * headings, INCOME and EXPENSE, which every category is under. {@code expenseType} is null for
-   * income, and for an expense Money gives no type. {@code srcType} is CAT.lType as stored.
+   * income, a heading, and an expense with an unknown type code. {@code srcType} is CAT.lType as
+   * stored.
    */
   public record Category(
       long id,
@@ -117,7 +118,8 @@ public final class Categories {
   }
 
   /**
-   * The expense type in {@code CAT.lType}: 0 necessary, 1 discretionary. Null for anything else.
+   * The expense type in {@code CAT.lType}: 0 necessary, 1 discretionary (verified on the synthetic
+   * sample). Null for anything else.
    */
   static ExpenseType expenseTypeOf(Long lType) {
     if (lType == null) {
@@ -293,6 +295,13 @@ public final class Categories {
         n.add(Adjustment.CATEGORY_GROUPING);
       }
 
+      ExpenseType expenseType = expenseTypeOf(r.lType());
+      if (!grouping && kind == Kind.EXPENSE && r.lType() != null && r.lType() == -1) {
+        // Money shows an expense with no type as necessary (verified on the synthetic sample).
+        expenseType = ExpenseType.NECESSARY;
+        n.add(Adjustment.EXPENSE_TYPE_DEFAULT_NECESSARY);
+      }
+
       String name = MoneyValues.clean(r.name());
       if (name == null) {
         name = "Category " + r.hcat();
@@ -342,7 +351,7 @@ public final class Categories {
               r.hidden(),
               grouping,
               r.taxRelated(),
-              expenseTypeOf(r.lType()),
+              expenseType,
               r.lType(),
               List.copyOf(n)));
     }

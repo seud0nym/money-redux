@@ -147,7 +147,7 @@ class TransformTest {
   }
 
   @Test
-  void expenseTypeComesOnlyFromTheCategorysOwnType() {
+  void expenseTypeIsTheCategorysOwnAndNecessaryWhenMoneyStoresNone() {
     var r =
         Categories.transform(
             List.of(
@@ -157,7 +157,10 @@ class TransformTest {
                 cat(4, 1L, "Null type", null),
                 cat(5, null, "Income", 2L),
                 cat(6, 5L, "Other income", 3L),
-                cat(7, 1L, "Unknown type", 7L)));
+                cat(7, 1L, "Unknown type", 7L),
+                cat(8, 5L, "Income with no type", -1L),
+                cat(9, null, "Heading", -1L),
+                cat(10, 9L, "Under the heading", 1L)));
     Map<Long, String> types = new java.util.TreeMap<>();
     r.categories()
         .forEach(c -> types.put(c.id(), c.srcType() + " " + c.kind() + " " + c.expenseType()));
@@ -165,12 +168,16 @@ class TransformTest {
         Map.of(
             1L, "0 EXPENSE NECESSARY",
             2L, "1 EXPENSE DISCRETIONARY",
-            3L, "-1 EXPENSE null",
+            3L, "-1 EXPENSE NECESSARY",
             4L, "null EXPENSE null",
             5L, "2 INCOME null",
             6L, "3 INCOME null",
-            7L, "7 EXPENSE null"),
+            7L, "7 EXPENSE null",
+            8L, "-1 INCOME null",
+            9L, "-1 EXPENSE null",
+            10L, "1 EXPENSE DISCRETIONARY"),
         types);
+    assertEquals(1, r.tally().get(Adjustment.EXPENSE_TYPE_DEFAULT_NECESSARY));
   }
 
   @Test

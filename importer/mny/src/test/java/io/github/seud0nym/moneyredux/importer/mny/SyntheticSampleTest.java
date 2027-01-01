@@ -478,21 +478,6 @@ class SyntheticSampleTest {
           strings(c, "SELECT id FROM category WHERE is_grouping = 0 AND parent_id IS NULL"),
           "every other category is under one of them");
 
-      // Category settings (issue 5): CAT.fTax, fHidden and lType.
-      assertEquals(
-          List.of(
-              "Charitable Donations|1|discretionary|1",
-              "Childcare|1|necessary|0",
-              "Dining Out|0|discretionary|1",
-              "Employee Shares|1||3",
-              "Gross Pay|1||2"),
-          strings(
-              c,
-              "SELECT name || '|' || is_tax_related || '|' || COALESCE(expense_type, '') || '|'"
-                  + " || src_ltype FROM category WHERE name IN ('Charitable Donations',"
-                  + " 'Childcare', 'Dining Out', 'Employee Shares', 'Gross Pay') ORDER BY name"),
-          "tax flag and expense type");
-
       // Each loan's payment schedule names the loan on its principal line, and only there: no
       // schedule is worked out from a loan without one.
       assertEquals(
@@ -568,5 +553,45 @@ class SyntheticSampleTest {
   @Test
   void passwordedSampleGivesTheSameValues() throws Exception {
     assertSampleValues(extract("passworded.mny", PASSWORD, "passworded"));
+  }
+
+  /** The sample README, Category settings: as Money's category pages show them. */
+  @Test
+  void categorySettingsAreWhatMoneyShows() throws Exception {
+    Path staging = extract("sample-categories.mny", null, "categories");
+    assertSampleValues(staging);
+    try (Connection c = open(staging)) {
+      // Alcohol has no type stored in Money.
+      assertEquals(
+          List.of(
+              "Bills : Newspaper|0|1|necessary|0",
+              "Dining : Alcohol|0|0|necessary|-1",
+              "Dining : Coffee|0|0|necessary|0",
+              "EXPENSE : Charitable Donations|1|0|discretionary|1",
+              "EXPENSE : Pet Care|1|0|necessary|0",
+              "Food : Dining Out|0|0|discretionary|1",
+              "Food : Groceries|0|0|necessary|0",
+              "INCOME : Wages & Salary|1|0||2"),
+          strings(
+              c,
+              "SELECT p.name || ' : ' || c.name || '|' || c.is_tax_related || '|' || c.is_hidden"
+                  + " || '|' || COALESCE(c.expense_type, '') || '|' || c.src_ltype"
+                  + " FROM category c JOIN category p ON p.id = c.parent_id WHERE c.name IN"
+                  + " ('Newspaper', 'Alcohol', 'Coffee', 'Charitable Donations', 'Pet Care',"
+                  + " 'Dining Out', 'Wages & Salary') OR (c.name = 'Groceries' AND p.name = 'Food')"
+                  + " ORDER BY 1"),
+          "category settings");
+      assertEquals(
+          List.of("Newspaper"),
+          strings(c, "SELECT name FROM category WHERE is_hidden = 1"),
+          "the only category deleted in Money");
+      assertEquals(
+          List.of(),
+          strings(
+              c,
+              "SELECT id FROM category"
+                  + " WHERE kind = 'expense' AND is_grouping = 0 AND expense_type IS NULL"),
+          "every expense category has a type");
+    }
   }
 }

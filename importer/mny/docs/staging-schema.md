@@ -141,10 +141,10 @@ Money's category tree, up to three levels, hidden categories included (transacti
 | `name` | no | The leaf name only ("Groceries", not "Food : Groceries"). Unique under its parent, ignoring case. |
 | `kind` | no | `income` or `expense`, from `CAT.lType` (0, 1 expense; 2, 3 income; unverified). A category with no type takes its parent's kind, or its children's if they agree, else `expense`. |
 | `is_grouping` | no | Version 12. 1 for Money's two headings, INCOME and EXPENSE, which every other category is under: a row with no parent and `CAT.lType` -1 that is not a classification value (verified on the sample). They are told by that and not by name, which differs by language. They say what `kind` says, so a consumer can leave them out and take the categories under them, each with its own `kind`, as the top level: names there are unique for each kind, ignoring case. A heading's own `kind` comes from its children, so it is `expense` when they disagree. Money can use a heading like any category: transaction and schedule lines, budget lines and loans may name one |
-| `is_tax_related` | no | Version 17. `CAT.fTax` |
-| `is_hidden` | no | Version 17. `CAT.fHidden`: not in Money's category list, but transactions can name it. None in the sample **(unverified)** |
-| `expense_type` | yes | Version 17. `necessary` or `discretionary`, from `CAT.lType` 0 or 1. Null for income, and for an expense category Money gives no type: its parent's type is not assumed |
-| `src_ltype` | yes | Version 17. Raw `CAT.lType`. -1 on the headings, and on categories Money gives no type |
+| `is_tax_related` | no | Version 17. `CAT.fTax`: "Include on Tax Reports" in Money (verified on the sample) |
+| `is_hidden` | no | Version 17. `CAT.fHidden`: Money keeps the row of a category the user deletes, hidden (verified on the sample for one nothing used). Transactions can name a hidden category (seen in the real file) |
+| `expense_type` | yes | Version 17. `necessary` or `discretionary`, from `CAT.lType` 0 or 1 (verified on the sample). An expense category with no type stored (`lType` -1) is `necessary`, as Money shows it. Null for income, for the two headings, and for an expense with an unknown code |
+| `src_ltype` | yes | Version 17. Raw `CAT.lType`. -1 on the headings, and on categories Money stores no type for |
 
 Money keeps classification values in the same table as categories. Those rows are staged in `classification_value`,
 not here.

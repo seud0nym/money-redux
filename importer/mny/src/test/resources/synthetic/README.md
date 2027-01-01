@@ -15,6 +15,7 @@ Rules:
 |---|---|---|
 | sample.mny | Fairly complete collection of budget accounts, and investments, with hand generated transactions (all made up). Covers bank, cash, credit card (paid in full and not), asset, liability, seven loans (annual, quarterly, four-monthly, monthly, twice-monthly, fortnightly and weekly payments), a mortgage with redraw, investment accounts with linked cash accounts, and 15 scheduled bills of every frequency | Current balances of all accounts, the value and holdings of the four investment accounts, and the scheduled bills: see the associated .csv files. `SyntheticSampleTest` asserts them |
 | passworded.mny | Copy of sample.mny but password protected, made before the payment numbers below were typed | Password: money-redux. `SyntheticSampleTest` extracts it with `MONEY_PASSWORD` and expects the same values as sample.mny |
+| sample-categories.mny | Copy of sample.mny made before the payment numbers below were typed, with two categories changed and one deleted | The category settings below. `SyntheticSampleTest` asserts them, and the same values as sample.mny |
 
 ## CSV files
 
@@ -61,6 +62,21 @@ Typed in Money, all shown there as below. Money numbers the loan payments itself
 - `Credit Card Loyalty`: `X523417`
 - `Savings`: `2A6`
 
+#### Category settings
+
+In sample-categories.mny, as Money's category pages show them ("Mark as" and "Include on Tax Reports"):
+
+| Category | Mark as | On tax reports |
+|---|---|---|
+| Food : Dining Out | Discretionary | no |
+| Food : Groceries | Necessary | no |
+| Charitable Donations | Discretionary | yes |
+| Dining : Coffee | Necessary | no |
+| Pet Care | Necessary (was Discretionary) | yes (was no) |
+
+`Bills : Newspaper`, which nothing used, was deleted in Money. In sample.mny it is still there, and `Pet Care` has its
+old settings.
+
 #### Payees 
 
 - Payee `Employer`:
@@ -96,8 +112,9 @@ Typed in Money, all shown there as below. Money numbers the loan payments itself
 
 ## End-to-end test
 
-`SyntheticSampleTest` (in `importer/mny/src/test/java`) runs `extract` on **sample.mny** and on **passworded.mny** and
-checks, against the CSV reports above: cash balance of every non-investment account (including the investment cash
-accounts), the value of each investment account, every holding's quantity, the 15 scheduled bills (next due date,
-frequency, interval, amount), and that every loan account has loan terms. The expected values are written into the
-test; change them only when the sample is re-exported, and update the CSV files at the same time.
+`SyntheticSampleTest` (in `importer/mny/src/test/java`) runs `extract` on **sample.mny**, **passworded.mny** and
+**sample-categories.mny** and checks, against the CSV reports above: cash balance of every non-investment account
+(including the investment cash accounts), the value of each investment account, every holding's quantity, the 15
+scheduled bills (next due date, frequency, interval, amount), and that every loan account has loan terms. The expected
+values are written into the test; change them only when the sample is re-exported, and update the CSV files at the same
+time.
