@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.common.fs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -180,6 +181,10 @@ class OwnerOnlyTest {
     // The process runs as someone else than the folder's owner: an account that exists.
     String other = posix(dir) ? "nobody" : "Guest";
     assumeTrue(!other.equals(processUser()));
+    // Looked up here first: a name that does not resolve would be refused for that alone.
+    assertNotEquals(
+        Files.getOwner(dir),
+        dir.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(other));
     assertFalse(OwnerOnly.isPrivateDirectory(dir, Optional.of(other)));
   }
 
