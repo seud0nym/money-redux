@@ -69,7 +69,8 @@ class PrivateOutputTest {
     return Jimfs.newFileSystem(
         Configuration.windows().toBuilder()
             .setAttributeViews("basic", "owner", "acl")
-            .setDefaultAttributeValue("owner:owner", System.getProperty("user.name"))
+            .setDefaultAttributeValue(
+                "owner:owner", ProcessHandle.current().info().user().orElseThrow())
             .build());
   }
 

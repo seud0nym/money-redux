@@ -18,10 +18,12 @@ import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -155,12 +157,77 @@ class OwnerOnlyTest {
     assertFalse(OwnerOnly.isPrivateDirectory(file));
   }
 
+  private static String processUser() {
+    return ProcessHandle.current().info().user().orElseThrow();
+  }
+
+  /** On the real file system, so on Windows it goes through the real account lookup. */
+  @Test
+  void theProcessAccountIsFoundWhateverUserNameSays() throws Exception {
+    Path dir = ownedByProcessAccount(tmp.resolve("canary-mine"));
+    String userName = System.getProperty("user.name");
+    System.setProperty("user.name", "canary-no-such-account");
+    try {
+      assertTrue(OwnerOnly.isPrivateDirectory(dir));
+    } finally {
+      System.setProperty("user.name", userName);
+    }
+  }
+
+  @Test
+  void aFolderOfAnotherUserIsNotPrivate() throws Exception {
+    Path dir = ownedByProcessAccount(tmp.resolve("canary-theirs"));
+    // The process runs as someone else than the folder's owner: an account that exists.
+    String other = posix(dir) ? "nobody" : "Guest";
+    assumeTrue(!other.equals(processUser()));
+    assertFalse(OwnerOnly.isPrivateDirectory(dir, Optional.of(other)));
+  }
+
+  @Test
+  void aProcessAccountThatCannotBeFoundOwnsNothing() throws Exception {
+    Path dir = ownedByProcessAccount(tmp.resolve("canary-unknown"));
+    assertFalse(OwnerOnly.isPrivateDirectory(dir, Optional.empty()));
+    assertFalse(OwnerOnly.isPrivateDirectory(dir, Optional.of("canary-no-such-account")));
+  }
+
+  /**
+   * An owner-only folder owned by the account itself. An elevated process on Windows (as on the CI
+   * runner) makes folders owned by Administrators, which would not reach the account check.
+   */
+  private static Path ownedByProcessAccount(Path dir) throws Exception {
+    OwnerOnly.createDirectories(dir);
+    if (acl(dir)) {
+      Files.setOwner(
+          dir,
+          dir.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(processUser()));
+      OwnerOnly.restrict(dir);
+      assertFalse(Files.getOwner(dir) instanceof GroupPrincipal);
+    }
+    return dir;
+  }
+
+  @Test
+  void aDomainAccountIsFoundByItsQualifiedName() throws Exception {
+    String account = "CANARY\\canary-account";
+    try (FileSystem fs =
+        Jimfs.newFileSystem(
+            Configuration.windows().toBuilder()
+                .setAttributeViews("basic", "owner", "acl")
+                .setDefaultAttributeValue("owner:owner", account)
+                .build())) {
+      Path dir = fs.getPath("C:\\canary");
+      OwnerOnly.createDirectories(dir);
+      assertTrue(OwnerOnly.isPrivateDirectory(dir, Optional.of(account)));
+      assertFalse(OwnerOnly.isPrivateDirectory(dir, Optional.of("canary-account")));
+    }
+  }
+
   /** As on Windows: ACLs and no POSIX permissions. Files there belong to the current user. */
   private static FileSystem aclOnly() {
     return Jimfs.newFileSystem(
         Configuration.windows().toBuilder()
             .setAttributeViews("basic", "owner", "acl")
-            .setDefaultAttributeValue("owner:owner", System.getProperty("user.name"))
+            .setDefaultAttributeValue("owner:owner", processUser())
             .build());
   }
 
