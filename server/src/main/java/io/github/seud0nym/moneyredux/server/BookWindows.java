@@ -8,6 +8,8 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.websocket.WsContext;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -25,10 +27,23 @@ final class BookWindows {
 
   private final String id;
   private final Log log;
+  private final Clock clock;
   private final AutoEnter autoEnter;
   private final Predicate<String> isOpenTo;
   private final Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
   private final Object messages = new Object();
+
+  /**
+   * Under {@code messages}: counts the changes to the book's data ({@link ChangeNumberMessage}).
+   */
+  private long changeNumber;
+
+  /**
+   * Under {@code messages}: the requests that are changing the book now. No window is told the
+   * number while there are any: one that connects after such a request has committed, and before it
+   * ends, would be given the old number and never learn that it missed the change.
+   */
+  private int writing;
 
   /**
    * The state last sent, under {@code messages}: what a new window is sent first, and whether an
@@ -51,7 +66,10 @@ final class BookWindows {
     this.id = id;
     this.shown = shown;
     this.log = log;
+    // Null only where a test builds the app and makes no request.
+    this.clock = Objects.requireNonNullElseGet(clock, Clock::systemDefaultZone);
     this.autoEnter = new AutoEnter(clock, log, this::tell);
+    this.changeNumber = System.currentTimeMillis();
   }
 
   /**
@@ -79,6 +97,7 @@ final class BookWindows {
       }
       shown = holder.status();
       send(BookHandler.BookMessage.of(id, shown), Code.IMPORT_PROGRESS_FAILED);
+      sendNumber();
     }
   }
 
@@ -92,6 +111,9 @@ final class BookWindows {
     // codes only): news of an import that ends as the book locks would put book data in windows
     // that show the unlock screen.
     synchronized (messages) {
+      if (done) {
+        changeNumber++;
+      }
       if (holder != followed
           || (shown.state() != BookState.UNLOCKED && shown.state() != BookState.NO_BOOK)) {
         return;
@@ -102,6 +124,45 @@ final class BookWindows {
         shown = shown.named();
         send(BookHandler.BookMessage.of(id, shown), Code.IMPORT_PROGRESS_FAILED);
       }
+      if (done) {
+        sendNumber();
+      }
+    }
+  }
+
+  /**
+   * Runs a request that may change the book's data, and then counts it as a change, also when it
+   * was refused: a window that reads again for nothing does no harm.
+   */
+  void writing(Write write) throws Exception {
+    synchronized (messages) {
+      writing++;
+    }
+    try {
+      write.run();
+    } finally {
+      synchronized (messages) {
+        writing--;
+        changeNumber++;
+        sendNumber();
+      }
+    }
+  }
+
+  /** What {@link #writing} runs. */
+  interface Write {
+    void run() throws Exception;
+  }
+
+  /** Under {@code messages}. */
+  private ChangeNumberMessage numberMessage() {
+    return ChangeNumberMessage.of(changeNumber, LocalDate.now(clock));
+  }
+
+  /** Under {@code messages}. */
+  private void sendNumber() {
+    if (writing == 0 && shown.state() == BookState.UNLOCKED) {
+      send(numberMessage(), Code.CHANGE_BROADCAST_FAILED);
     }
   }
 
@@ -121,8 +182,10 @@ final class BookWindows {
    */
   private void tell(ChangeMessage message) {
     synchronized (messages) {
+      changeNumber++;
       if (shown.state() == BookState.UNLOCKED) {
         send(message, Code.CHANGE_BROADCAST_FAILED);
+        sendNumber();
       }
     }
   }
@@ -150,6 +213,10 @@ final class BookWindows {
       // of those told anything else, so it comes first.
       try {
         ctx.send(BookHandler.BookMessage.of(id, shown));
+        // While a request is writing, the number follows when it ends.
+        if (writing == 0 && shown.state() == BookState.UNLOCKED) {
+          ctx.send(numberMessage());
+        }
       } catch (RuntimeException e) {
         log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
       }

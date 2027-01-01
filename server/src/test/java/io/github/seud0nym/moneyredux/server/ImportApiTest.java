@@ -25,11 +25,14 @@ import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
 import io.github.seud0nym.moneyredux.server.imports.MnyImport;
 import io.github.seud0nym.moneyredux.server.imports.StagingSamples;
 import io.javalin.Javalin;
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -46,6 +49,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -536,6 +540,135 @@ class ImportApiTest {
         if ("import".equals(n.get("type").asText())
             && state.equals(n.get("status").get("state").asText())) {
           numbers.add(n.get("status").required("runNumber").asLong());
+        }
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+    return numbers;
+  }
+
+  @Test
+  void aWindowThatConnectsAfterAnImportIsGivenAHigherChangeNumber() throws Exception {
+    long before = numberOnConnect();
+    assertEquals(before, numberOnConnect(), "nothing changed in between");
+
+    assertEquals(202, postUpload().statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+
+    assertTrue(numberOnConnect() > before);
+  }
+
+  @Test
+  void aReadOrAFailedImportGivesNoNewChangeNumberAndAWriteDoes() throws Exception {
+    List<String> messages = new CopyOnWriteArrayList<>();
+    connect(messages);
+    await("the number", () -> !numbers(messages).isEmpty());
+    long before = numbers(messages).get(0);
+
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    assertEquals(202, postUpload().statusCode());
+    assertEquals("FAILED", awaitFinished().get("state").asText());
+    assertEquals(before, numberOnConnect());
+
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(URI.create(url("/api/payees")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"CANARY_PAYEE_ONE\"}"))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(201, r.statusCode(), r.body());
+
+    // The connected window is told too, so that it does not take this for a change it missed.
+    await("the new number", () -> numbers(messages).size() > 1);
+    long after = numbers(messages).get(1);
+    assertTrue(after > before);
+    assertEquals(after, numberOnConnect());
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void noWindowIsGivenTheNumberWhileAnyRequestIsStillChangingTheBook() throws Exception {
+    long before = numberOnConnect();
+    // Two writes held in their handlers: neither body is sent until the test lets it go.
+    try (HeldPayee one = new HeldPayee("CANARY_PAYEE_ONE")) {
+      List<String> during = new CopyOnWriteArrayList<>();
+      long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+      do {
+        assertTrue(System.nanoTime() < deadline, "the write never got in");
+        during.clear();
+        connect(during);
+        Thread.sleep(500);
+      } while (!numbers(during).isEmpty());
+
+      try (HeldPayee two = new HeldPayee("CANARY_PAYEE_TWO")) {
+        // Nothing shows that it has got in: allow it ample time.
+        Thread.sleep(2000);
+        assertEquals("HTTP/1.1 201 Created", one.send());
+        Thread.sleep(500);
+        assertEquals(List.of(), numbers(during), "the second is still writing");
+
+        assertEquals("HTTP/1.1 201 Created", two.send());
+        await("the number", () -> !numbers(during).isEmpty());
+        assertTrue(numbers(during).get(0) >= before + 2);
+      }
+    }
+    assertNoCanaryInLog();
+  }
+
+  /** A request to make a payee whose headers have been sent, and whose body waits. */
+  private final class HeldPayee implements AutoCloseable {
+    private final Socket socket;
+    private final byte[] body;
+
+    HeldPayee(String name) throws IOException {
+      body = ("{\"name\":\"" + name + "\"}").getBytes(StandardCharsets.UTF_8);
+      socket = new Socket("127.0.0.1", app.port());
+      socket.setSoTimeout(20_000);
+      String head =
+          "POST /api/payees HTTP/1.1\r\nHost: 127.0.0.1:"
+              + app.port()
+              + "\r\nContent-Type: application/json\r\nContent-Length: "
+              + body.length
+              + "\r\nConnection: close\r\n\r\n";
+      socket.getOutputStream().write(head.getBytes(StandardCharsets.US_ASCII));
+      socket.getOutputStream().flush();
+    }
+
+    /** Sends the body and returns the answer's status line. */
+    String send() throws IOException {
+      socket.getOutputStream().write(body);
+      socket.getOutputStream().flush();
+      return new BufferedReader(
+              new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII))
+          .readLine();
+    }
+
+    @Override
+    public void close() throws IOException {
+      socket.close();
+    }
+  }
+
+  /** The change number a window is given as it connects. */
+  private long numberOnConnect() throws Exception {
+    List<String> messages = new CopyOnWriteArrayList<>();
+    connect(messages);
+    await("the number", () -> !numbers(messages).isEmpty());
+    return numbers(messages).get(0);
+  }
+
+  /** The change numbers among the messages, each of which holds nothing else. */
+  private List<Long> numbers(List<String> messages) {
+    List<Long> numbers = new ArrayList<>();
+    for (String m : messages) {
+      try {
+        JsonNode n = json.readTree(m);
+        if ("changeNumber".equals(n.get("type").asText())) {
+          assertEquals(3, n.size(), "the type, the number and the day only");
+          assertEquals(LocalDate.now(Clock.systemUTC()).toString(), n.required("day").asText());
+          numbers.add(n.required("number").asLong());
         }
       } catch (IOException e) {
         throw new UncheckedIOException(e);
