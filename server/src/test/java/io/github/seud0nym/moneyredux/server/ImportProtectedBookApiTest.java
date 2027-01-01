@@ -623,6 +623,7 @@ class ImportProtectedBookApiTest {
     assertEquals(200, restored.status(), restored.body());
     assertEquals("UNLOCKED", restored.json().get("state").asText());
     assertEquals("IDLE", info().get("status").get("state").asText());
+    assertFalse(logged().contains("CANARY"), "nothing of the book in the log");
   }
 
   // ---- POST validation -------------------------------------------------------------------------
