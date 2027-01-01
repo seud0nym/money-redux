@@ -24,6 +24,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** A configured data folder's ACL, with real Windows accounts. */
@@ -71,24 +72,27 @@ class DataFolderAclTest {
     DataFolder.prepare(privateFolder(), true);
   }
 
-  /** What a folder in the user's profile inherits: the user, SYSTEM and Administrators. */
+  /**
+   * What a folder in a user's profile has: the user, SYSTEM and Administrators. Set here, as the
+   * test's temporary folder need not be in one.
+   */
   @Test
-  void aFolderWithWhatTheProfileGivesItIsAccepted() throws Exception {
-    Path dir = Files.createDirectory(tmp.resolve(CANARY));
-    // TEMPORARY diagnostic: the CI runner's own accounts only; removed in the next commit.
-    try {
-      DataFolder.prepare(dir, true);
-    } catch (ConfigException e) {
-      throw new AssertionError(
-          "DIAG "
-              + e.reason()
-              + " owner="
-              + Files.getOwner(dir)
-              + " user="
-              + ProcessHandle.current().info().user()
-              + " acl="
-              + Files.getFileAttributeView(dir, AclFileAttributeView.class).getAcl());
-    }
+  void aFolderWithWindowsUsualEntriesIsAccepted() throws Exception {
+    Path dir = privateFolder();
+    allow(dir, "S-1-5-18", AclEntryPermission.WRITE_DATA);
+    allow(dir, "S-1-5-32-544", AclEntryPermission.WRITE_ACL);
+    allow(dir, "S-1-3-0", AclEntryPermission.WRITE_OWNER);
+    allow(dir, USERS, AclEntryPermission.READ_DATA);
+    DataFolder.prepare(dir, true);
+  }
+
+  /** What a folder at the top of a drive lets Users do: add files and folders. */
+  @ParameterizedTest
+  @EnumSource(names = {"APPEND_DATA", "DELETE_CHILD", "WRITE_ACL", "WRITE_OWNER"})
+  void anyWriteRightForUsersIsRefused(AclEntryPermission permission) throws Exception {
+    Path dir = privateFolder();
+    allow(dir, USERS, permission);
+    assertRefused(dir);
   }
 
   @ParameterizedTest
