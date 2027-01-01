@@ -19,9 +19,13 @@ import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
 import io.github.seud0nym.moneyredux.server.imports.Extraction;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
+import io.github.seud0nym.moneyredux.server.imports.ImportStatus;
+import io.github.seud0nym.moneyredux.server.imports.ImportTurn;
 import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
+import io.github.seud0nym.moneyredux.server.imports.MnyImport;
 import io.github.seud0nym.moneyredux.server.imports.StagingSamples;
 import io.javalin.Javalin;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -45,8 +49,10 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -474,6 +480,68 @@ class ImportApiTest {
       }
     }
     assertEquals(List.of("RUNNING/EXTRACTING", "RUNNING/IMPORTING", "DONE"), seen);
+  }
+
+  @Test
+  void everyStatusOfARunHasItsNumberAndALaterRunAHigherOne() throws Exception {
+    List<String> messages = new CopyOnWriteArrayList<>();
+    connect(messages);
+    long idle = status().required("runNumber").asLong();
+
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    long failed = json.readTree(postUpload().body()).required("runNumber").asLong();
+    assertTrue(failed > idle, "a run comes after the idle status");
+    assertEquals(failed, awaitFinished().required("runNumber").asLong());
+    await("the FAILED message", () -> runNumbers(messages, "FAILED").equals(Set.of(failed)));
+    assertEquals(Set.of(failed), runNumbers(messages, "RUNNING"));
+
+    extractor.failure = null;
+    messages.clear();
+    long done = json.readTree(postUpload().body()).required("runNumber").asLong();
+    assertTrue(done > failed, "each run has a higher number");
+    await("the DONE message", () -> runNumbers(messages, "DONE").equals(Set.of(done)));
+    assertEquals(Set.of(done), runNumbers(messages, "RUNNING"));
+    assertEquals(done, status().required("runNumber").asLong());
+  }
+
+  @Test
+  void aServiceThatReplacesAnotherStartsWithAHigherNumberThanAnyRunBefore() throws Exception {
+    // As when the book is locked and unlocked: a window may still hold the last run's status.
+    ImportTurn turn = new ImportTurn();
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    long last;
+    try (ImportService first =
+        new ImportService(book, extractor, tmp.resolve("first"), log, turn)) {
+      last =
+          first
+              .start(
+                  new ByteArrayInputStream(new byte[] {1}),
+                  LAST_MODIFIED,
+                  null,
+                  MnyImport.Confirmed.NONE)
+              .runNumber();
+    }
+    try (ImportService next = new ImportService(book, extractor, tmp.resolve("next"), log, turn)) {
+      assertEquals(ImportStatus.IDLE, next.status().state());
+      assertTrue(next.status().runNumber() > last);
+    }
+  }
+
+  /** The run numbers of the import messages with this state. */
+  private Set<Long> runNumbers(List<String> messages, String state) {
+    Set<Long> numbers = new HashSet<>();
+    for (String m : messages) {
+      try {
+        JsonNode n = json.readTree(m);
+        if ("import".equals(n.get("type").asText())
+            && state.equals(n.get("status").get("state").asText())) {
+          numbers.add(n.get("status").required("runNumber").asLong());
+        }
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+    return numbers;
   }
 
   @Test

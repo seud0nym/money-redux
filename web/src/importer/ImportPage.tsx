@@ -259,7 +259,7 @@ export function ImportPage({
   }
   // The generated types mark every object property optional; the server always sends these.
   const marker = info.data.marker ?? { accountName: '', accountNumber: '' }
-  const status: ImportStatus = info.data.status ?? { state: 'IDLE' }
+  const status: ImportStatus = info.data.status ?? { runNumber: 0, state: 'IDLE' }
   const running = status.state === 'RUNNING' || start.isPending
   const removal = (status.state === 'FAILED' && status.removal) || null
   const removalConfirmed = removal !== null && removal === confirmedRemoval
