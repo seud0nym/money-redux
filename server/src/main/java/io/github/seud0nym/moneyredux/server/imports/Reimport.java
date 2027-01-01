@@ -862,11 +862,18 @@ final class Reimport {
     return new Imported(Source.of(staged), money);
   }
 
-  /** Id, date and amount of each transaction from Money, a row at a time (issue #502). */
+  /**
+   * Id, date and amount of each transaction from Money, in id order and a row at a time (issue
+   * #502). An investment's own amount is 0, so its total stands for it.
+   */
   private static Cursor<Record3<Long, String, Long>> moneysTxns(DSLContext db) {
-    return db.select(TXN.MNY_ID, TXN.POSTED_ON, TXN.AMOUNT_CENTS)
+    return db.select(
+            TXN.MNY_ID, TXN.POSTED_ON, DSL.coalesce(INVESTMENT_TXN.TOTAL_CENTS, TXN.AMOUNT_CENTS))
         .from(TXN)
+        .leftJoin(INVESTMENT_TXN)
+        .on(INVESTMENT_TXN.TXN_ID.eq(TXN.ID))
         .where(TXN.MNY_ID.isNotNull())
+        .orderBy(TXN.MNY_ID)
         .fetchLazy();
   }
 
@@ -919,19 +926,17 @@ final class Reimport {
    * for what was changed since, in Money or in the app.
    */
   private static void checkSameTxns(DSLContext db, DSLContext fresh) {
-    record DayAndAmount(String postedOn, Long cents) {}
-    Map<Long, DayAndAmount> now = new HashMap<>();
-    try (var rows = moneysTxns(fresh)) {
-      for (var r : rows) {
-        now.put(r.value1(), new DayAndAmount(r.value2(), r.value3()));
-      }
-    }
     long all = 0;
     long same = 0;
-    try (var rows = moneysTxns(db)) {
-      for (var r : rows) {
+    try (var ours = moneysTxns(db);
+        var theirs = moneysTxns(fresh)) {
+      var their = theirs.fetchNext();
+      for (var our : ours) {
         all++;
-        if (new DayAndAmount(r.value2(), r.value3()).equals(now.get(r.value1()))) {
+        while (their != null && their.value1() < our.value1()) {
+          their = theirs.fetchNext();
+        }
+        if (our.equals(their)) {
           same++;
         }
       }
@@ -1033,6 +1038,23 @@ final class Reimport {
     counts.get(s.table).merge(a, 1L, Long::sum);
   }
 
+  /**
+   * Records what the file is known by now; a failure later on rolls it back with the rest. Compared
+   * in Java: neither value may be in a query's condition (docs/privacy-and-logging.md).
+   */
+  private void recordIdentity() {
+    Record r = db.select(BOOK.MNY_IDENTITY, BOOK.MNY_FILE_IDENTITY).from(BOOK).fetchSingle();
+    String fileId = source.fileId() == null ? r.get(BOOK.MNY_FILE_IDENTITY) : source.fileId();
+    if (source.identity().equals(r.get(BOOK.MNY_IDENTITY))
+        && Objects.equals(fileId, r.get(BOOK.MNY_FILE_IDENTITY))) {
+      return;
+    }
+    db.update(BOOK)
+        .set(BOOK.MNY_IDENTITY, source.identity())
+        .set(BOOK.MNY_FILE_IDENTITY, fileId)
+        .execute();
+  }
+
   private ImportResult sync() {
     Match match = checkIdentity(db, source.identity(), source.fileId(), confirmed.ownFile());
     boolean adopt = match == Match.CONFIRMED;
@@ -1043,18 +1065,7 @@ final class Reimport {
     if (match != Match.SALT) {
       checkSameTxns(db, scratch.dsl());
     }
-    // The book knows the file by what it has now; any failure below rolls this back with the rest.
-    db.update(BOOK)
-        .set(BOOK.MNY_IDENTITY, source.identity())
-        .set(BOOK.MNY_FILE_IDENTITY, DSL.coalesce(DSL.val(source.fileId()), BOOK.MNY_FILE_IDENTITY))
-        .where(
-            BOOK.MNY_IDENTITY
-                .isDistinctFrom(source.identity())
-                .or(
-                    DSL.val(source.fileId())
-                        .isNotNull()
-                        .and(BOOK.MNY_FILE_IDENTITY.isDistinctFrom(source.fileId()))))
-        .execute();
+    recordIdentity();
     lastFinish =
         db.select(DSL.max(IMPORT_RUN.FINISHED_AT_MS))
             .from(IMPORT_RUN)

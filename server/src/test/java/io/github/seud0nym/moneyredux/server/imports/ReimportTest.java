@@ -3900,6 +3900,25 @@ class ReimportTest {
   }
 
   @Test
+  void investmentsAreComparedByTheirTotals() {
+    // So many that they alone would be half of the book's transactions.
+    run(withBuys(money(), 5000, 10_000_000L));
+    assertStops(
+        ImportException.Reason.DIFFERENT_FILE,
+        withBuys(otherTxns(newSalt()), 10_000, 20_000_000L),
+        true);
+    // The same investments are enough, whatever else changed.
+    assertFalse(run(withBuys(otherTxns(newSalt()), 5000, 10_000_000L)).identityAdopted());
+  }
+
+  private static StagingFixture withBuys(StagingFixture fx, long cents, long quantityE6) {
+    for (long id = 2101; id <= 2120; id++) {
+      fx.inv(id, 102, "2024-02-05", 501L, 1, cents, quantityE6, 5_000_000L);
+    }
+    return fx.exec("update holding set quantity_e6 = quantity_e6 + ?", 20 * quantityE6);
+  }
+
+  @Test
   void confirmationOnAFirstImportAdoptsNothing() {
     ImportResult r = runConfirmed(money());
     assertFalse(r.reimport());
