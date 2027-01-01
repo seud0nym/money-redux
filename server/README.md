@@ -76,9 +76,11 @@ symbolic link is treated like a configured folder, and a missing folder named th
 On Windows, "others can write to" means that the folder's permissions let an account write to it, or change who may,
 apart from its owner, the account the app runs as, SYSTEM, Administrators and CREATOR OWNER. A folder under your user
 profile normally passes. One made elsewhere, such as at the top of a second drive, often lets Authenticated Users
-change it. To make it private, run this in Command Prompt:
+change it. To make it private, run these two commands in Command Prompt. The first drops the permissions set on the
+folder itself, which the second would otherwise leave in place:
 
 ```
+icacls "D:\MoneyData" /reset
 icacls "D:\MoneyData" /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" /grant:r "*S-1-5-18:(OI)(CI)F" /grant:r "*S-1-5-32-544:(OI)(CI)F"
 ```
 
