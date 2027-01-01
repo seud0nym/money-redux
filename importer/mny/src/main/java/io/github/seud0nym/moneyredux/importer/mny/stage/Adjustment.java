@@ -239,6 +239,8 @@ public enum Adjustment {
    * Top-level category with an unknown or null type code and no agreeing children; expense assumed.
    */
   KIND_DEFAULT_EXPENSE,
+  /** Expense category with the type code -1; staged as necessary, which is what Money shows. */
+  EXPENSE_TYPE_DEFAULT_NECESSARY,
   /** One of Money's two category headings (INCOME and EXPENSE), staged marked as such. */
   CATEGORY_GROUPING,
   /** Category's own type disagrees with its parent's kind; its own was kept. */

@@ -424,6 +424,22 @@ class StageTest {
   }
 
   @Test
+  void categoriesKeepMoneysTaxHiddenAndExpenseTypeSettings() throws Exception {
+    // id, tax-related, hidden, expense type, lType
+    assertEquals(
+        List.of(
+            row(1, 0, 0, null, 2),
+            row(2, 0, 0, "necessary", 0),
+            row(3, 1, 0, "discretionary", 1),
+            row(4, 1, 1, null, null),
+            row(5, 1, 0, null, 3),
+            row(6, 0, 0, "necessary", 0)),
+        rows(
+            "SELECT id, is_tax_related, is_hidden, expense_type, src_ltype FROM category"
+                + " WHERE id <= 6 ORDER BY id"));
+  }
+
+  @Test
   void payeesAndMeta() throws Exception {
     assertEquals(
         List.of(
@@ -445,7 +461,7 @@ class StageTest {
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "16")));
+    assertTrue(meta.contains(row("schema_version", "17")));
     String identity =
         (String)
             meta.stream().filter(r -> r.get(0).equals("source_identity")).findFirst().get().get(1);

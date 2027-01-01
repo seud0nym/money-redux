@@ -554,4 +554,42 @@ class SyntheticSampleTest {
   void passwordedSampleGivesTheSameValues() throws Exception {
     assertSampleValues(extract("passworded.mny", PASSWORD, "passworded"));
   }
+
+  /** The sample README, Category settings: as Money's category pages show them. */
+  @Test
+  void categorySettingsAreWhatMoneyShows() throws Exception {
+    Path staging = extract("sample.mny", null, "categories");
+    try (Connection c = open(staging)) {
+      // Coffee has no type stored in Money. passworded.mny has none of the changes made for this.
+      assertEquals(
+          List.of(
+              "Bills : Newspaper|0|1|necessary|0",
+              "Dining : Coffee|0|0|necessary|-1",
+              "EXPENSE : Charitable Donations|1|0|discretionary|1",
+              "EXPENSE : Pet Care|1|0|necessary|0",
+              "Food : Dining Out|0|0|discretionary|1",
+              "Food : Groceries|0|0|necessary|0",
+              "INCOME : Wages & Salary|1|0||2"),
+          strings(
+              c,
+              "SELECT p.name || ' : ' || c.name || '|' || c.is_tax_related || '|' || c.is_hidden"
+                  + " || '|' || COALESCE(c.expense_type, '') || '|' || c.src_ltype"
+                  + " FROM category c JOIN category p ON p.id = c.parent_id WHERE c.name IN"
+                  + " ('Newspaper', 'Coffee', 'Charitable Donations', 'Pet Care',"
+                  + " 'Dining Out', 'Wages & Salary') OR (c.name = 'Groceries' AND p.name = 'Food')"
+                  + " ORDER BY 1"),
+          "category settings");
+      assertEquals(
+          List.of("Newspaper"),
+          strings(c, "SELECT name FROM category WHERE is_hidden = 1"),
+          "the only category deleted in Money");
+      assertEquals(
+          List.of(),
+          strings(
+              c,
+              "SELECT id FROM category"
+                  + " WHERE kind = 'expense' AND is_grouping = 0 AND expense_type IS NULL"),
+          "every expense category has a type");
+    }
+  }
 }
