@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import io.github.seud0nym.moneyredux.server.book.Uid;
@@ -33,40 +34,55 @@ class ImportOutcomeTest {
   @Test
   void accountNamesAreNotKeptButReadFromTheBookAgain() {
     try (BookFixture bk = BookFixture.create(tmp, true)) {
-      bk.dsl()
-          .insertInto(ACCOUNT)
-          .set(ACCOUNT.UID, Uid.next())
-          .set(ACCOUNT.NAME, ACCOUNT_NAME)
-          .set(ACCOUNT.KIND, "bank")
-          .set(ACCOUNT.CURRENCY_CODE, "AUD")
-          .set(ACCOUNT.OPENED_ON, "2024-01-01")
-          .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
-          .execute();
+      appAccount(bk, ACCOUNT_NAME);
       ImportStatus done =
           ImportStatus.done(
               7, new ImportResult(1, Map.of(), Map.of(), false, List.of(ACCOUNT_NAME)), false);
-      ImportStatus refused =
-          ImportStatus.failed(
-              8,
-              new ImportException(new AppRemoval(2, Map.of("txn", 2L), 0, List.of(ACCOUNT_NAME))));
-      for (ImportStatus ended : List.of(done, refused)) {
-        ImportService.Outcome kept = keptOf(bk, new ImportService.Outcome(ended, false));
-        assertEquals(ImportStatus.withAppAccounts(ended, List.of()), kept.status());
-        assertEquals(true, kept.namedAccounts());
-        try (ImportService next = service(bk)) {
-          next.restore(kept);
-          assertEquals(ended, next.status());
-        }
+      for (ImportStatus ended : List.of(done, refused(ACCOUNT_NAME))) {
+        assertKeptAndRestored(bk, ended);
       }
     }
   }
 
-  /** What a service reporting {@code ended} keeps. */
-  private ImportService.Outcome keptOf(BookFixture bk, ImportService.Outcome ended) {
-    try (ImportService service = service(bk)) {
-      service.restore(ended);
-      return service.outcome();
+  @Test
+  void anAccountARefusedImportWouldHaveAdoptedIsNotNamedAfterwards() {
+    try (BookFixture bk = BookFixture.create(tmp, true)) {
+      // The run took this one for a Money account, then was refused: undone, it is made here again.
+      appAccount(bk, "CANARY_ADOPTED_ACCOUNT");
+      appAccount(bk, ACCOUNT_NAME);
+      assertKeptAndRestored(bk, refused(ACCOUNT_NAME));
     }
+  }
+
+  private void assertKeptAndRestored(BookFixture bk, ImportStatus ended) {
+    ImportService.Outcome kept;
+    try (ImportService service = service(bk)) {
+      service.publish(ended);
+      kept = service.outcome();
+    }
+    assertEquals(ImportStatus.withAppAccounts(ended, List.of()), kept.status());
+    assertFalse(kept.toString().contains("CANARY"), "no name is kept");
+    try (ImportService next = service(bk)) {
+      next.restore(kept);
+      assertEquals(ended, next.status());
+    }
+  }
+
+  private static ImportStatus refused(String account) {
+    return ImportStatus.failed(
+        8, new ImportException(new AppRemoval(2, Map.of("txn", 2L), 0, List.of(account))));
+  }
+
+  private static void appAccount(BookFixture bk, String name) {
+    bk.dsl()
+        .insertInto(ACCOUNT)
+        .set(ACCOUNT.UID, Uid.next())
+        .set(ACCOUNT.NAME, name)
+        .set(ACCOUNT.KIND, "bank")
+        .set(ACCOUNT.CURRENCY_CODE, "AUD")
+        .set(ACCOUNT.OPENED_ON, "2024-01-01")
+        .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
+        .execute();
   }
 
   private ImportService service(BookFixture bk) {

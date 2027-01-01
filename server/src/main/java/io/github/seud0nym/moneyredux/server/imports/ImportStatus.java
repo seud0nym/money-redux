@@ -79,10 +79,16 @@ public record ImportStatus(
 
   // Static: the OpenAPI description would take an instance method for a property of the status.
 
-  /** Whether the status carries names of accounts, in its result or its removal. */
+  /** The names of accounts the status carries, in its result or its removal. */
+  static List<String> appAccounts(ImportStatus s) {
+    if (s.result != null) {
+      return s.result.appAccounts();
+    }
+    return s.removal == null ? List.of() : s.removal.appAccounts();
+  }
+
   static boolean namesAccounts(ImportStatus s) {
-    return (s.result != null && !s.result.appAccounts().isEmpty())
-        || (s.removal != null && !s.removal.appAccounts().isEmpty());
+    return !appAccounts(s).isEmpty();
   }
 
   /** The status with these names wherever it names accounts; an empty list takes them out. */
