@@ -309,7 +309,8 @@ export function useImportEvents(): boolean {
         // the book's data changed meanwhile; these can change without it: the book's state, an
         // import that started or failed, and the list of books.
         if (wasConnected) {
-          for (const key of [BOOK_STATE_KEY, KEY, BOOKS_KEY]) void client.invalidateQueries({ queryKey: key })
+          for (const key of [BOOK_STATE_KEY, KEY, BOOKS_KEY])
+            void client.invalidateQueries({ queryKey: key })
         }
         wasConnected = true
       }
