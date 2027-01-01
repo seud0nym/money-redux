@@ -375,11 +375,11 @@ describe('ImportPage', () => {
 
   describe('the offer to encrypt after an import with a Money password', () => {
     const title = "Encrypt this book with the Money file's password"
-    const done = (moneyPassword: boolean) => ({
+    const done = (moneyPassword: boolean, importRunId = 1) => ({
       ...idle,
       state: 'DONE',
       result: {
-        importRunId: 1,
+        importRunId,
         reimport: false,
         checksPassed: true,
         counts: {},
@@ -409,15 +409,16 @@ describe('ImportPage', () => {
       expect(screen.queryByText(title)).not.toBeInTheDocument()
     })
 
-    it('can be declined, and stays declined for that result', async () => {
-      info(done(true))
+    it('can be declined, and stays declined for that run', async () => {
+      info(done(true, 7))
       const c = client({ encrypted: false })
       const page = renderPage(false, c)
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: 'Not now' }))
       expect(screen.queryByText(title)).not.toBeInTheDocument()
       page.unmount()
-      renderPage(false, c)
+      // As after the server was out of reach: the same run, read afresh.
+      renderPage(false, client({ encrypted: false }))
       expect(await screen.findByText('Import finished')).toBeInTheDocument()
       expect(screen.queryByText(title)).not.toBeInTheDocument()
       expect(post).not.toHaveBeenCalled()

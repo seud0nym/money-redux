@@ -17,6 +17,7 @@ import {
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { shownBook } from '../api/whichBook'
 import { EncryptBook, RekeyDoneNotice } from '../book/EncryptionSettings'
 import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
 import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
@@ -98,8 +99,11 @@ function Removal({
   )
 }
 
-/** The results whose offer to encrypt was turned down, for as long as this window has them. */
-const declined = new WeakSet<object>()
+/**
+ * The runs whose offer to encrypt was turned down in this window, by book and run: the same run can
+ * be read again as a new object, after the server was out of reach.
+ */
+const declined = new Set<string>()
 
 /**
  * Offers to encrypt a plain book that an import with a Money password wrote to (D18.10). A window
@@ -109,16 +113,15 @@ function EncryptOffer({ result }: { result: NonNullable<ImportStatus['result']> 
   const { t } = useTranslation()
   const book = useKnownBookState()
   const blocked = useSecretsBlocked()
-  const [choice, setChoice] = useState<{ result: object; now: 'accepted' | 'declined' } | null>(
-    null,
-  )
-  const now = choice?.result === result ? choice.now : declined.has(result) ? 'declined' : null
+  const run = `${shownBook()}/${result.importRunId}`
+  const [choice, setChoice] = useState<{ run: string; now: 'accepted' | 'declined' } | null>(null)
+  const now = choice?.run === run ? choice.now : declined.has(run) ? 'declined' : null
   if (!result.moneyPassword || blocked || book?.encrypted !== false || now === 'declined') {
     return null
   }
   const decline = () => {
-    declined.add(result)
-    setChoice({ result, now: 'declined' })
+    declined.add(run)
+    setChoice({ run, now: 'declined' })
   }
   if (now === 'accepted') {
     return (
@@ -132,7 +135,7 @@ function EncryptOffer({ result }: { result: NonNullable<ImportStatus['result']> 
       <Stack gap="xs">
         <Text size="sm">{t('import.encrypt.offer')}</Text>
         <Group>
-          <Button onClick={() => setChoice({ result, now: 'accepted' })}>
+          <Button onClick={() => setChoice({ run, now: 'accepted' })}>
             {t('import.encrypt.accept')}
           </Button>
           <Button variant="subtle" onClick={decline}>
