@@ -43,6 +43,8 @@ export function SecuritySettings() {
 
   if (!data || !ready) return null
   // A key shown before the recovery key was replaced, or encryption removed, no longer opens it.
+  // Done in this window, the key generation says so. Done in another, the state number has moved,
+  // and BookGate makes this screen afresh, without the key (D18.4).
   const current = shown?.generation === generation ? shown : null
 
   const submit = (event: SyntheticEvent) => {

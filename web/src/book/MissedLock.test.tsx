@@ -1,6 +1,7 @@
 import { MantineProvider } from '@mantine/core'
 import { MutationObserver, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -9,15 +10,26 @@ import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
 import { reconnectDelay, SOCKET_GRACE_MS, SOCKET_SILENCE_MS } from '../importer/useImport'
 import { BookGate } from './BookGate'
+import { SecuritySettings } from './SecuritySettings'
 
 // Synthetic values only.
 const CANARY = 'CANARY_BOOK_DATA_295'
+const SHOWN_KEY = 'CANARY_RECOVERY_KEY_315'
 
 const book = vi.hoisted(() => ({ state: {} as Record<string, unknown> }))
 vi.mock('../api/client', () => ({
   api: {
     GET: vi.fn(async (path: string) => ({
-      data: path === '/api/book/state' ? { ...book.state, secretsAllowed: true } : undefined,
+      data:
+        path === '/api/book/state'
+          ? { ...book.state, secretsAllowed: true }
+          : path === '/api/book/machine-key'
+            ? { present: false }
+            : undefined,
+      error: undefined,
+    })),
+    POST: vi.fn(async () => ({
+      data: { recoveryKey: SHOWN_KEY, hex: 'CANARY_HEX_315' },
       error: undefined,
     })),
   },
@@ -283,5 +295,71 @@ describe('a window that was disconnected while the book locked', () => {
     drop()
     await wait(SOCKET_GRACE_MS * 2)
     expect(screen.getByLabelText('Password')).toBeInTheDocument()
+  })
+})
+
+describe('a recovery key shown in Settings, replaced from another window', () => {
+  beforeEach(() => {
+    FakeSocket.all = []
+    vi.stubGlobal('WebSocket', FakeSocket)
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('down')))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  /** A window with the key on screen, under state number 7. */
+  async function showKey() {
+    book.state = status('UNLOCKED', 7)
+    render(
+      <MantineProvider>
+        <I18nextProvider i18n={createI18n('en')}>
+          <QueryClientProvider client={createQueryClient()}>
+            <MemoryRouter>
+              <BookGate>
+                <SecuritySettings />
+              </BookGate>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </I18nextProvider>
+      </MantineProvider>,
+    )
+    await waitFor(() => expect(FakeSocket.all).not.toHaveLength(0))
+    act(() => FakeSocket.last.onopen?.())
+    push(status('UNLOCKED', 7))
+    await userEvent.type(await screen.findByLabelText('Password'), 'CANARY_PASSWORD')
+    await userEvent.click(screen.getByRole('button', { name: 'Show recovery key' }))
+    expect(await screen.findByText(SHOWN_KEY)).toBeInTheDocument()
+  }
+
+  function push(state: ReturnType<typeof status>) {
+    book.state = state
+    act(() => FakeSocket.last.onmessage?.({ data: JSON.stringify({ type: 'book', ...state }) }))
+  }
+
+  // A re-key takes the book through REKEYING and back, so a window that hears neither finds the
+  // state number two on.
+  it('is hidden when only the status after the change arrives', async () => {
+    await showKey()
+    push(status('UNLOCKED', 9))
+    await waitFor(() => expect(screen.queryByText(SHOWN_KEY)).toBeNull())
+    expect(screen.getByRole('button', { name: 'Show recovery key' })).toBeInTheDocument()
+  })
+
+  it('is hidden after a reconnect that missed the change', async () => {
+    await showKey()
+    drop()
+    book.state = status('UNLOCKED', 9)
+    await waitFor(() => expect(FakeSocket.all).toHaveLength(2), { timeout: 5000 })
+    act(() => FakeSocket.last.onopen?.())
+    push(status('UNLOCKED', 9))
+    await waitFor(() => expect(screen.queryByText(SHOWN_KEY)).toBeNull())
+  })
+
+  it('stays after a reconnect when nothing changed', async () => {
+    await showKey()
+    drop()
+    await waitFor(() => expect(FakeSocket.all).toHaveLength(2), { timeout: 5000 })
+    act(() => FakeSocket.last.onopen?.())
+    push(status('UNLOCKED', 7))
+    expect(screen.getByText(SHOWN_KEY)).toBeInTheDocument()
   })
 })
