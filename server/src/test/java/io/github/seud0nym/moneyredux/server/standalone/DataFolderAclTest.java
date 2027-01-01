@@ -76,14 +76,19 @@ class DataFolderAclTest {
   void aFolderWithWhatTheProfileGivesItIsAccepted() throws Exception {
     Path dir = Files.createDirectory(tmp.resolve(CANARY));
     // TEMPORARY diagnostic: the CI runner's own accounts only; removed in the next commit.
-    System.out.println(
-        "DIAG owner="
-            + Files.getOwner(dir)
-            + " user="
-            + ProcessHandle.current().info().user()
-            + " acl="
-            + Files.getFileAttributeView(dir, AclFileAttributeView.class).getAcl());
-    DataFolder.prepare(dir, true);
+    try {
+      DataFolder.prepare(dir, true);
+    } catch (ConfigException e) {
+      throw new AssertionError(
+          "DIAG "
+              + e.reason()
+              + " owner="
+              + Files.getOwner(dir)
+              + " user="
+              + ProcessHandle.current().info().user()
+              + " acl="
+              + Files.getFileAttributeView(dir, AclFileAttributeView.class).getAcl());
+    }
   }
 
   @ParameterizedTest
