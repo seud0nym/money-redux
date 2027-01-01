@@ -104,10 +104,12 @@ final class ImportHandler {
    * What {@code POST /api/import} returns: the run's first state, which {@code GET} and the
    * WebSocket then keep current.
    *
+   * @param runNumber as {@link ImportStatus#runNumber}
    * @param claimToken when the import makes an encrypted book, what this client claims its recovery
    *     key with once it is made ({@code POST /api/book/recovery-key/claim}); told nowhere else
    */
-  public record ImportStarted(String state, String step, @OpenApiNullable String claimToken) {
+  public record ImportStarted(
+      long runNumber, String state, String step, @OpenApiNullable String claimToken) {
     @Override
     public String toString() {
       // The token is a secret: never in a log or an error, even by accident.
@@ -374,7 +376,8 @@ final class ImportHandler {
     } catch (IOException e) {
       throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
     }
-    ctx.status(202).json(new ImportStarted(status.state(), status.step(), claimToken));
+    ctx.status(202)
+        .json(new ImportStarted(status.runNumber(), status.state(), status.step(), claimToken));
   }
 
   /**

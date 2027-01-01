@@ -60,7 +60,7 @@ public final class ImportService implements AutoCloseable {
 
   private final ImportTurn turn;
 
-  private ImportStatus status = ImportStatus.idle();
+  private ImportStatus status;
 
   /** The folder of the run in progress, so a run abandoned at close can be cleaned up. */
   private Path currentWork;
@@ -90,6 +90,8 @@ public final class ImportService implements AutoCloseable {
   private ImportService(
       Book book, Extractor extractor, Path tempRoot, Log log, Duration closeWait, ImportTurn turn) {
     this.turn = turn;
+    // A number of its own: a window may still hold the status of a service this one replaces.
+    this.status = ImportStatus.idle(turn.nextRunNumber());
     this.closeWait = closeWait;
     this.book = book;
     this.extractor = extractor;
@@ -227,6 +229,7 @@ public final class ImportService implements AutoCloseable {
     if (book == null && newFile == null) {
       throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
     }
+    long runNumber;
     synchronized (this) {
       if (ImportStatus.RUNNING.equals(status.state())) {
         throw new ApiException(409, ErrorCode.CONFLICT, Map.of());
@@ -235,7 +238,8 @@ public final class ImportService implements AutoCloseable {
         throw new ApiException(409, ErrorCode.IMPORT_ELSEWHERE, Map.of());
       }
       // Claimed before the copy, so a second upload cannot start while this one is read.
-      status = ImportStatus.running(ImportStatus.EXTRACTING);
+      runNumber = turn.nextRunNumber();
+      status = ImportStatus.running(runNumber, ImportStatus.EXTRACTING);
     }
     Path work = null;
     Path file;
@@ -247,7 +251,7 @@ public final class ImportService implements AutoCloseable {
     } catch (IOException | RuntimeException e) {
       deleteQuietly(work, log);
       turn.release();
-      publish(ImportStatus.failed("INTERNAL_ERROR", null));
+      publish(ImportStatus.failed(runNumber, "INTERNAL_ERROR", null));
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
       throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
     }
@@ -259,35 +263,38 @@ public final class ImportService implements AutoCloseable {
     // Told before the worker starts, so the first message is always ahead of the later ones.
     notifyListeners(first);
     try {
-      worker.execute(() -> run(runDir, file, password, confirmed, newBook, newFile));
+      worker.execute(() -> run(runNumber, runDir, file, password, confirmed, newBook, newFile));
     } catch (RuntimeException e) {
       deleteQuietly(runDir, log);
       turn.release();
-      publish(ImportStatus.failed("INTERNAL_ERROR", null));
+      publish(ImportStatus.failed(runNumber, "INTERNAL_ERROR", null));
       throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
     }
     return first;
   }
 
   private void run(
+      long runNumber,
       Path work,
       Path file,
       String password,
       MnyImport.Confirmed confirmed,
       MnyImport.NewBook newBook,
       NewBookFile newFile) {
-    ImportStatus outcome = ImportStatus.failed("INTERNAL_ERROR", null);
+    ImportStatus outcome = ImportStatus.failed(runNumber, "INTERNAL_ERROR", null);
     // Closed, and so the run's key zeroed, before the finally block tells anyone the run ended.
     try (Extraction extracted =
         extractor.extract(file, password, keepsFullAccountNumbers(), work)) {
-      publish(ImportStatus.running(ImportStatus.IMPORTING));
+      publish(ImportStatus.running(runNumber, ImportStatus.IMPORTING));
       // Only now, with the Money file read and so its password proved, is a new book made (D18.10).
       Book target = newFile == null ? book : newFile.create();
       ImportResult r =
           MnyImport.run(
               target, extracted.staging(), extracted.key(), confirmed, newBook, beforeNewBook, log);
       // Committed: whatever happens next, the import is done and its book is kept.
-      outcome = ImportStatus.done(r, newFile == null && password != null && !password.isEmpty());
+      outcome =
+          ImportStatus.done(
+              runNumber, r, newFile == null && password != null && !password.isEmpty());
       if (newFile != null) {
         book = target;
         newFile.keep();
@@ -296,6 +303,7 @@ public final class ImportService implements AutoCloseable {
       log.event(Code.IMPORT_EXTRACT_FAILED).with(Field.EXTRACT_KIND, e.kind()).emit();
       outcome =
           ImportStatus.failed(
+              runNumber,
               switch (e.kind()) {
                 case FAILED -> "EXTRACT_FAILED";
                 case VERIFY_FAILED -> "EXTRACT_VERIFY_FAILED";
@@ -304,13 +312,13 @@ public final class ImportService implements AutoCloseable {
               null);
     } catch (ImportException e) {
       // Already logged by MnyImport, with its reason.
-      outcome = ImportStatus.failed(e);
+      outcome = ImportStatus.failed(runNumber, e);
     } catch (RuntimeException e) {
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
     } catch (Error e) {
       // Reported as failed below, but never swallowed.
       if (Exceptions.outOfMemory(e)) {
-        outcome = ImportStatus.failed(ImportException.Reason.OUT_OF_MEMORY.name(), null);
+        outcome = ImportStatus.failed(runNumber, ImportException.Reason.OUT_OF_MEMORY.name(), null);
       }
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
       throw e;

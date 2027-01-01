@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
@@ -29,14 +29,44 @@ export type ImportStatus = components['schemas']['ImportStatus']
 const KEY = ['import']
 
 /**
- * How many import and book-state messages the WebSocket has delivered; lets an upload see if one
- * arrived during it. A book state counts: a lock and unlock replace the import service, and an
- * upload answered after that describes a service that has gone.
+ * The newest status that arrived while the window had not yet read the import info it belongs in.
+ * In the query cache, so that it goes with the rest of the book's data when the book closes.
  */
-let socketMessages = 0
+const EARLY_KEY = ['import', 'early-status']
 
-/** How many of those were book states. */
-let bookMessages = 0
+/** How far a run has got: a status of the same run never goes back. */
+function progress({ state, step }: ImportStatus) {
+  if (state === 'IDLE') return 0
+  if (state === 'RUNNING') return step === 'IMPORTING' ? 2 : 1
+  return 3
+}
+
+/**
+ * The newer of two statuses, whatever order they arrived in: the upload's answer, the socket's
+ * messages and refetches can each overtake another. That is the one of the later run, or of the same
+ * run the one further on. A service that replaces another, as on an unlock, starts with a later
+ * number than any run before it, so its IDLE is newer too.
+ */
+function newerStatus(known: ImportStatus | undefined, arrived: ImportStatus) {
+  if (!known) return arrived
+  const ahead = known.runNumber - arrived.runNumber || progress(known) - progress(arrived)
+  return ahead > 0 ? known : arrived
+}
+
+/** The newest status the window knows. */
+function knownStatus(client: QueryClient) {
+  return (
+    client.getQueryData<ImportInfo>(KEY)?.status ?? client.getQueryData<ImportStatus>(EARLY_KEY)
+  )
+}
+
+/** Takes a status that arrived, unless the window already knows a newer one. */
+function applyStatus(client: QueryClient, arrived: ImportStatus) {
+  const status = newerStatus(knownStatus(client), arrived)
+  const info = client.getQueryData<ImportInfo>(KEY)
+  if (info) client.setQueryData<ImportInfo>(KEY, { ...info, status })
+  else client.setQueryData<ImportStatus>(EARLY_KEY, status)
+}
 
 /**
  * Waits before the app's WebSocket is opened again after it closes: doubling from the first to the
@@ -86,7 +116,9 @@ export function useImportInfo() {
       if (before === 'RUNNING' && data.status?.state === 'DONE') {
         void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== KEY[0] })
       }
-      return data
+      // Read again: the socket may have brought a newer status while this was on its way.
+      const known = knownStatus(client)
+      return data.status ? { ...data, status: newerStatus(known, data.status) } : data
     },
   })
 
@@ -195,21 +227,7 @@ export function useStartImport({
         onUploading?.(false)
       }
     },
-    // The status carries no run id, so note how many import messages the socket has delivered.
-    onMutate: () => ({ messages: socketMessages, books: bookMessages }),
-    onSuccess: (status, _request, context) => {
-      // A message that arrived since the upload started may be newer than this response, so the
-      // response is not applied. An import message describes this run (which may have finished):
-      // keep it. A book state may mean the service the upload went to has gone, but says nothing of
-      // the import (a first connection's snapshot, the run's own messages missed): fetch the status,
-      // now that the server has taken the upload. A refetch is not counted: one that started
-      // mid-upload can still describe the previous run (the poll corrects a stale RUNNING).
-      if (socketMessages !== context?.messages) {
-        if (bookMessages !== context?.books) void client.invalidateQueries({ queryKey: KEY })
-        return
-      }
-      client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
-    },
+    onSuccess: (status) => applyStatus(client, status),
   })
 }
 
@@ -318,8 +336,6 @@ export function useImportEvents(): boolean {
           noteShownBook(message.id)
           // The window learned meanwhile that it shows another: this socket is for the wrong one.
           if (message.id !== undefined && message.id !== shownBook()) return current.close()
-          socketMessages++
-          bookMessages++
           applyBookStatus(client, {
             state: message.state,
             encrypted: message.encrypted,
@@ -383,10 +399,9 @@ export function useImportEvents(): boolean {
           return
         }
         if (message.type !== 'import' || !message.status) return
-        const status = message.status
-        socketMessages++
-        client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
-        if (status.state === 'DONE') void client.invalidateQueries()
+        applyStatus(client, message.status)
+        // Of an older run too: it changed the book all the same.
+        if (message.status.state === 'DONE') void client.invalidateQueries()
       }
       const end = () => {
         if (stopped || ended) return

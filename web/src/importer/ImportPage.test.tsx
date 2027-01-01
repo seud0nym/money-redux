@@ -22,7 +22,14 @@ function WithEvents() {
 
 // Synthetic data only.
 const marker = { accountName: '_MoneyRedux', accountNumber: '0123456789' }
-const idle = { state: 'IDLE', step: null, reason: null, mnyId: null, result: null }
+const idle = {
+  runNumber: 1,
+  state: 'IDLE',
+  step: null,
+  reason: null,
+  mnyId: null,
+  result: null,
+}
 
 const get = vi.fn()
 const post = vi.fn()
@@ -582,12 +589,12 @@ describe('ImportPage', () => {
       close() {}
     }
 
-    async function startUpload() {
+    async function startUpload(client = createQueryClient()) {
       vi.stubGlobal('WebSocket', FakeSocket)
       let resolveFetch!: (v: unknown) => void
       const fetchMock = vi.fn().mockReturnValue(new Promise((r) => (resolveFetch = r)))
       vi.stubGlobal('fetch', fetchMock)
-      renderPage(true)
+      renderPage(true, client)
       const user = userEvent.setup()
       await screen.findByText('Money file')
       await user.upload(
@@ -602,50 +609,124 @@ describe('ImportPage', () => {
       return { send, respond }
     }
 
-    const running = { ...idle, state: 'RUNNING', step: 'EXTRACTING' }
+    const previous = { ...idle, runNumber: 2, state: 'FAILED', reason: 'DIFFERENT_FILE' }
+    const running = { ...idle, runNumber: 3, state: 'RUNNING', step: 'EXTRACTING' }
+    const previousText = /not the Money file this book was imported from/
+
+    async function expectRunning(text = 'Reading the Money file…') {
+      // What the cache was just given is on the screen only after the next turn.
+      await act(() => new Promise((r) => setTimeout(r, 0)))
+      expect(screen.getByText(text)).toBeInTheDocument()
+      expect(screen.queryByText(previousText)).not.toBeInTheDocument()
+      expect(screen.getByLabelText(/Password/)).toBeDisabled()
+    }
 
     it('keeps a FAILED that arrives before the upload resolves, with the form enabled', async () => {
       info(idle)
       const { send, respond } = await startUpload()
-      await send({ ...idle, state: 'FAILED', reason: 'DIFFERENT_FILE' })
+      await send({ ...running, state: 'FAILED', step: null, reason: 'DIFFERENT_FILE' })
       await respond(running)
       await waitFor(() => expect(screen.getByLabelText(/Password/)).toBeEnabled())
-      expect(screen.getByText(/not the Money file this book was imported from/)).toBeInTheDocument()
+      expect(screen.getByText(previousText)).toBeInTheDocument()
       expect(screen.queryByText('Reading the Money file…')).not.toBeInTheDocument()
     })
 
-    it('drops a 202 answered after a book state, which may be from a service now gone', async () => {
+    it('keeps the step a message brought when the 202 is answered after it', async () => {
       info(idle)
-      const { respond } = await startUpload()
-      const book = (state: string) =>
-        act(() =>
-          FakeSocket.last.onmessage?.({
-            data: JSON.stringify({ type: 'book', state, encrypted: true }),
-          }),
-        )
-      // A book state arrives first (the book opened again, its lock missed): the import service the
-      // upload went to may be gone, so its answer is not taken over the status the window has.
-      await book('UNLOCKED')
+      const { send, respond } = await startUpload()
+      await send({ ...running, step: 'IMPORTING' })
+      await respond(running)
+      await expectRunning('Importing into the book…')
+    })
+
+    it('keeps the new run when a refetch answers with the previous one after it', async () => {
+      info(previous)
+      const client = createQueryClient()
+      const { send, respond } = await startUpload(client)
+      // As after a reconnect: asked before the server took the upload, answered after its RUNNING.
+      let answer!: (v: unknown) => void
+      get.mockReturnValueOnce(new Promise((r) => (answer = r)))
+      let refetched!: Promise<void>
+      act(() => {
+        refetched = client.invalidateQueries({ queryKey: ['import'] })
+      })
+      await send(running)
+      await act(async () => {
+        answer({ data: { marker, status: previous } })
+        await refetched
+      })
+      await expectRunning()
+      await respond(running)
+      await expectRunning()
+      // The poll is on: it finds the run's end, which the socket did not bring.
+      info({ ...running, state: 'DONE', step: null })
+      await waitFor(() => expect(screen.getByLabelText(/Password/)).toBeEnabled(), {
+        timeout: 4000,
+      })
+    })
+
+    it('keeps the new run when a late FAILED of the previous one arrives after it', async () => {
+      info(idle)
+      const { send, respond } = await startUpload()
+      await send(running)
+      await send(previous)
+      await expectRunning()
+      await respond(running)
+      await expectRunning()
+    })
+
+    it.each([
+      ['RUNNING', running, 'Reading the Money file…'],
+      ['FAILED', { ...running, state: 'FAILED', step: null, reason: 'OUT_OF_MEMORY' }, /memory/],
+    ])(
+      'shows the %s of a run that started while the first read was on its way',
+      async (_, last, text) => {
+        vi.stubGlobal('WebSocket', FakeSocket)
+        let answer!: (v: unknown) => void
+        get.mockReturnValueOnce(new Promise((r) => (answer = r)))
+        renderPage(true)
+        for (const status of [running, last]) {
+          act(() =>
+            FakeSocket.last.onmessage?.({ data: JSON.stringify({ type: 'import', status }) }),
+          )
+        }
+        await act(async () => answer({ data: { marker, status: previous } }))
+        expect(await screen.findByText(text)).toBeInTheDocument()
+        expect(screen.queryByText(previousText)).not.toBeInTheDocument()
+      },
+    )
+
+    it('takes the 202 after a late FAILED of the previous run', async () => {
+      info(idle)
+      const { send, respond } = await startUpload()
+      await send(previous)
+      await respond(running)
+      await expectRunning()
+    })
+
+    it('drops a 202 of a service that has gone, as the book was closed and opened', async () => {
+      info(idle)
+      const client = createQueryClient()
+      const { respond } = await startUpload(client)
+      // The service that replaced it has run nothing, and has a later number.
+      info({ ...idle, runNumber: 4 })
+      await act(() => client.invalidateQueries({ queryKey: ['import'] }))
       await respond(running)
       await waitFor(() => expect(screen.getByLabelText(/Password/)).toBeEnabled())
       expect(screen.queryByText('Reading the Money file…')).not.toBeInTheDocument()
     })
 
-    it('asks for the status when a first connection snapshot made it drop the 202', async () => {
+    it('takes a 202 answered after a book state', async () => {
       info(idle)
       const { respond } = await startUpload()
-      // The socket's first connection: only the book's state, unchanged; every import message
-      // of this run went before it. The server now reports the run.
-      info(running)
+      // The socket's first connection: only the book's state; every message of this run went before.
       act(() =>
         FakeSocket.last.onmessage?.({
           data: JSON.stringify({ type: 'book', state: 'UNLOCKED', encrypted: true }),
         }),
       )
       await respond(running)
-      await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
-      expect(await screen.findByText('Reading the Money file…')).toBeInTheDocument()
-      expect(screen.getByLabelText(/Password/)).toBeDisabled()
+      await expectRunning()
     })
 
     it('tells the book gate when the upload finds the book locked', async () => {
@@ -677,14 +758,17 @@ describe('ImportPage', () => {
     })
 
     it('still works in the normal order: 202, then progress, then DONE', async () => {
-      info({ ...idle, state: 'FAILED', reason: 'DIFFERENT_FILE' })
+      info(previous)
       const { send, respond } = await startUpload()
       await respond(running)
       expect(await screen.findByText('Reading the Money file…')).toBeInTheDocument()
-      await send({ ...idle, state: 'DONE', result: null })
-      await waitFor(() =>
-        expect(screen.queryByText('Reading the Money file…')).not.toBeInTheDocument(),
-      )
+      await send({ ...running, step: 'IMPORTING' })
+      await expectRunning('Importing into the book…')
+      // The DONE has every query asked again; an answer from before the end changes nothing.
+      info({ ...running, step: 'IMPORTING' })
+      await send({ ...running, state: 'DONE', step: null })
+      await waitFor(() => expect(screen.getByLabelText(/Password/)).toBeEnabled())
+      expect(screen.queryByText(/…$/)).not.toBeInTheDocument()
     })
   })
 })

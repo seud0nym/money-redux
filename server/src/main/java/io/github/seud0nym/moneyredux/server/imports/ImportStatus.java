@@ -10,6 +10,10 @@ import java.util.Map;
  * codes, counts and ids. The only user content is the names of accounts made in the app, for the
  * user to look over; never logged.
  *
+ * @param runNumber which run this describes: each has a higher number than every run before it, in
+ *     any book and also before a restart, so that a window can ignore news of an older one. {@code
+ *     IDLE} has a number of its own, higher than that of any run before the service was made. Not
+ *     {@link Summary#importRunId}, which only a finished import has
  * @param state {@code IDLE} (nothing run yet), {@code RUNNING}, {@code DONE} or {@code FAILED}
  * @param step while running, {@code EXTRACTING} or {@code IMPORTING}; else null
  * @param reason when failed, an {@link ImportException.Reason} name ({@code OUT_OF_MEMORY} also
@@ -21,6 +25,7 @@ import java.util.Map;
  *     remove, for the user to confirm; else null
  */
 public record ImportStatus(
+    long runNumber,
     String state,
     String step,
     String reason,
@@ -71,15 +76,15 @@ public record ImportStatus(
     }
   }
 
-  static ImportStatus idle() {
-    return new ImportStatus(IDLE, null, null, null, null, null);
+  static ImportStatus idle(long runNumber) {
+    return new ImportStatus(runNumber, IDLE, null, null, null, null, null);
   }
 
-  static ImportStatus running(String step) {
-    return new ImportStatus(RUNNING, step, null, null, null, null);
+  static ImportStatus running(long runNumber, String step) {
+    return new ImportStatus(runNumber, RUNNING, step, null, null, null, null);
   }
 
-  static ImportStatus done(ImportResult r, boolean moneyPassword) {
+  static ImportStatus done(long runNumber, ImportResult r, boolean moneyPassword) {
     Map<String, Long> counts = new LinkedHashMap<>();
     r.counts().forEach((k, v) -> counts.put(k.name(), v));
     Map<String, Map<String, Long>> synced = new LinkedHashMap<>();
@@ -91,6 +96,7 @@ public record ImportStatus(
               synced.put(table, m);
             });
     return new ImportStatus(
+        runNumber,
         DONE,
         null,
         null,
@@ -108,11 +114,12 @@ public record ImportStatus(
         null);
   }
 
-  static ImportStatus failed(String reason, Long mnyId) {
-    return new ImportStatus(FAILED, null, reason, mnyId, null, null);
+  static ImportStatus failed(long runNumber, String reason, Long mnyId) {
+    return new ImportStatus(runNumber, FAILED, null, reason, mnyId, null, null);
   }
 
-  static ImportStatus failed(ImportException e) {
-    return new ImportStatus(FAILED, null, e.reason().name(), e.mnyId(), null, e.removal());
+  static ImportStatus failed(long runNumber, ImportException e) {
+    return new ImportStatus(
+        runNumber, FAILED, null, e.reason().name(), e.mnyId(), null, e.removal());
   }
 }
