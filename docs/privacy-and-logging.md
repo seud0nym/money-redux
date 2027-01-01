@@ -61,7 +61,8 @@ never exported in clear (`docs/schema-design.md`, D11):
      git and denied to Claude Code by `.claude/settings.json`. The private directory is created 0700; an existing one
      that grants any access to group or others (read, write or traversal), or is owned by another user, stops the run before any work
      (`reason=PRIVATE_DIR_PERMISSIONS`). The report is written to a temporary file created 0600 and opened in one call
-     that refuses an existing file or symlink, then renamed into place.
+     that refuses an existing file or symlink, then renamed into place. On Windows both have an ACL for their owner alone
+     instead, and a drive that can keep neither is refused (`docs/architecture.md`, Importer output files).
 6. **Secrets.** The Money password comes from an environment variable or a prompt, never from an argument or a file in
    the repo, and is never logged. Nor are the names, passwords and session tokens of the people who sign in to a server,
    the first account's code and the one for books that nobody may open, or anything an OIDC provider sends (the `sub`, a code, a token, an error text) and the

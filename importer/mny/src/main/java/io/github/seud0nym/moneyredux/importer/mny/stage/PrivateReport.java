@@ -1,9 +1,8 @@
 package io.github.seud0nym.moneyredux.importer.mny.stage;
 
-import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
-import io.github.seud0nym.moneyredux.importer.mny.Reason;
+import io.github.seud0nym.moneyredux.importer.mny.PrivateOutput;
+import io.github.seud0nym.moneyredux.importer.mny.SqliteFiles;
 import io.github.seud0nym.moneyredux.importer.mny.Step;
-import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -59,7 +58,7 @@ final class PrivateReport {
       LocalDate today,
       ScheduleCheck.Outcome check)
       throws IOException {
-    createPrivateDir(privateDir);
+    PrivateOutput.directory(Step.REPORT, privateDir);
     List<String> lines = new ArrayList<>();
     lines.add("money-redux Money import staging report");
     lines.add(
@@ -249,7 +248,9 @@ final class PrivateReport {
     Files.deleteIfExists(tmp);
     try (BufferedWriter w =
         new BufferedWriter(
-            java.nio.channels.Channels.newWriter(openPrivateFile(tmp), StandardCharsets.UTF_8))) {
+            java.nio.channels.Channels.newWriter(
+                PrivateOutput.createAndOpen(Step.REPORT, tmp, SqliteFiles.PLAIN),
+                StandardCharsets.UTF_8))) {
       for (String l : lines) {
         w.write(l);
         w.newLine();
@@ -645,41 +646,5 @@ final class PrivateReport {
         .map(Enum::name)
         .map(s -> s.toLowerCase(java.util.Locale.ROOT))
         .collect(Collectors.joining(", "));
-  }
-
-  /**
-   * Creates the private directory (owner-only) or, if it exists, refuses one that is not a real
-   * directory, is accessible to others, or is owned by another user: such a directory would let
-   * another local user swap the report's temporary file. On Windows, owner-only means an ACL with
-   * no allow entry for anyone but the owner, so an existing folder made with Explorer (which also
-   * lists SYSTEM and Administrators) is refused: let the importer create it.
-   */
-  public static void createPrivateDir(Path dir) throws IOException {
-    if (Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-      checkPrivateDir(dir);
-      return;
-    }
-    try {
-      OwnerOnly.createDirectories(dir);
-    } catch (java.nio.file.FileAlreadyExistsException raced) {
-      // Made by someone else since the check: validate it, never change it.
-      checkPrivateDir(dir);
-    }
-  }
-
-  static void checkPrivateDir(Path dir) throws IOException {
-    // Any group or other access, read or traversal included, would let other local users read the
-    // private inputs (such as money-balances.csv) and the report.
-    if (!OwnerOnly.isPrivateDirectory(dir)) {
-      throw StepFailure.of(Step.REPORT, Reason.PRIVATE_DIR_PERMISSIONS);
-    }
-  }
-
-  /**
-   * Creates {@code p} (owner-only) and opens it in one call; fails if anything, a symlink included,
-   * is already there.
-   */
-  private static java.nio.channels.WritableByteChannel openPrivateFile(Path p) throws IOException {
-    return OwnerOnly.createAndOpen(p);
   }
 }

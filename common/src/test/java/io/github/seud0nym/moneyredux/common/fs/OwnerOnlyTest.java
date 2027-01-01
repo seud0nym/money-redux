@@ -6,9 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.google.common.jimfs.Configuration;
+import com.google.common.jimfs.Jimfs;
 import java.io.IOException;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
@@ -150,6 +153,60 @@ class OwnerOnlyTest {
   void aFileIsNotAPrivateDirectory() throws Exception {
     Path file = Files.createFile(tmp.resolve("canary-file"));
     assertFalse(OwnerOnly.isPrivateDirectory(file));
+  }
+
+  /** As on Windows: ACLs and no POSIX permissions. Files there belong to the current user. */
+  private static FileSystem aclOnly() {
+    return Jimfs.newFileSystem(
+        Configuration.windows().toBuilder()
+            .setAttributeViews("basic", "owner", "acl")
+            .setDefaultAttributeValue("owner:owner", System.getProperty("user.name"))
+            .build());
+  }
+
+  @Test
+  void withOnlyAclsWhatIsMadeAllowsItsOwnerAlone() throws Exception {
+    try (FileSystem fs = aclOnly()) {
+      Path dir = fs.getPath("C:\\canary");
+      OwnerOnly.createDirectories(dir);
+      assertOnlyOwnerAllowed(dir);
+      assertTrue(OwnerOnly.isPrivateDirectory(dir));
+      Path file = dir.resolve("canary.txt");
+      OwnerOnly.createAndOpen(file).close();
+      assertOnlyOwnerAllowed(file);
+      assertTrue(OwnerOnly.isPrivateFile(file));
+      letEveryoneRead(dir);
+      assertFalse(OwnerOnly.isPrivateDirectory(dir));
+      letEveryoneRead(file);
+      assertFalse(OwnerOnly.isPrivateFile(file));
+    }
+  }
+
+  /** What a Windows drive that keeps no ACLs answers, where everyone has access. */
+  @Test
+  void anAclWithNoEntriesIsNotPrivate() throws Exception {
+    try (FileSystem fs = aclOnly()) {
+      Path dir = Files.createDirectory(fs.getPath("C:\\canary"));
+      assertFalse(OwnerOnly.isPrivateDirectory(dir));
+      Path file = Files.createFile(dir.resolve("canary.txt"));
+      assertFalse(OwnerOnly.isPrivateFile(file));
+    }
+  }
+
+  @Test
+  void whatCannotBeRestrictedIsRefusedAndRemoved() throws Exception {
+    try (FileSystem fs =
+        Jimfs.newFileSystem(
+            Configuration.windows().toBuilder().setAttributeViews("basic").build())) {
+      Path dir = fs.getPath("C:\\canary");
+      assertThrows(OwnerOnly.NotRestrictedException.class, () -> OwnerOnly.createDirectories(dir));
+      assertFalse(Files.exists(dir));
+      Files.createDirectory(dir);
+      assertFalse(OwnerOnly.isPrivateDirectory(dir));
+      Path file = dir.resolve("canary.txt");
+      assertThrows(OwnerOnly.NotRestrictedException.class, () -> OwnerOnly.createAndOpen(file));
+      assertFalse(Files.exists(file));
+    }
   }
 
   private static void assertOnlyOwnerAllowed(Path p) throws Exception {

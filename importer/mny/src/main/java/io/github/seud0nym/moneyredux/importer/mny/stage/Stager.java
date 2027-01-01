@@ -7,9 +7,9 @@ import static io.github.seud0nym.moneyredux.importer.mny.stage.RawReader.Want.IN
 import static io.github.seud0nym.moneyredux.importer.mny.stage.RawReader.Want.REAL;
 import static io.github.seud0nym.moneyredux.importer.mny.stage.RawReader.Want.TEXT;
 
-import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.importer.mny.PrivateOutput;
 import io.github.seud0nym.moneyredux.importer.mny.Reason;
 import io.github.seud0nym.moneyredux.importer.mny.Result;
 import io.github.seud0nym.moneyredux.importer.mny.SqliteFiles;
@@ -447,7 +447,7 @@ public final class Stager {
       StepFailure.guard(
           Step.REPORT,
           () -> {
-            PrivateReport.createPrivateDir(privateDir);
+            PrivateOutput.directory(Step.REPORT, privateDir);
             return null;
           });
     }
@@ -617,7 +617,7 @@ public final class Stager {
           Step.WRITE_STAGING,
           () -> {
             Files.deleteIfExists(tmp);
-            createPrivateFile(tmp);
+            PrivateOutput.createFile(Step.WRITE_STAGING, tmp, files);
             return null;
           });
       try (Connection conn = StepFailure.guard(Step.WRITE_STAGING, () -> files.open(tmp, false))) {
@@ -2763,9 +2763,5 @@ public final class Stager {
       }
     }
     return out;
-  }
-
-  private static void createPrivateFile(Path p) throws IOException {
-    OwnerOnly.createFile(p);
   }
 }

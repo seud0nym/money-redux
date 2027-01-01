@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.fixtures.SyntheticMoney;
 import java.math.BigDecimal;
@@ -103,6 +104,7 @@ class RawArchiveTest {
     Path db = out.resolve("raw.sqlite");
     assertTrue(Files.isRegularFile(db));
     assertFalse(Files.exists(out.resolve("raw.sqlite.tmp")));
+    assertTrue(OwnerOnly.isPrivateFile(db), "raw.sqlite is owner-only, on Windows too");
     if (Posix.supported(db)) {
       assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(db)));
     }

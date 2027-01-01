@@ -33,6 +33,19 @@ public final class OwnerOnly {
 
   private OwnerOnly() {}
 
+  /**
+   * A file or folder just made could not be limited to its owner; it has been removed again. Apart
+   * from other failures, so that a caller can say so.
+   */
+  public static final class NotRestrictedException extends IOException {
+    private static final long serialVersionUID = 1L;
+
+    private NotRestrictedException(Exception cause) {
+      // No message: the cause's could hold a path.
+      super(null, cause);
+    }
+  }
+
   public static void restrict(Path path) throws IOException {
     boolean dir = Files.isDirectory(path);
     Set<String> views = path.getFileSystem().supportedFileAttributeViews();
@@ -118,6 +131,7 @@ public final class OwnerOnly {
    * itself is restricted to its owner after it is made. Where there are no POSIX permissions, only
    * a folder this call makes is restricted, so one that appears first is never changed.
    *
+   * @throws NotRestrictedException without POSIX permissions, if the folder could not be restricted
    * @throws java.nio.file.FileAlreadyExistsException without POSIX permissions, if the folder
    *     itself already exists
    */
@@ -136,7 +150,11 @@ public final class OwnerOnly {
         Files.createDirectories(parent);
       }
       Files.createDirectory(dir);
-      restrict(dir);
+      try {
+        restrict(dir);
+      } catch (IOException | RuntimeException e) {
+        throw removed(dir, e);
+      }
     }
   }
 
@@ -159,6 +177,8 @@ public final class OwnerOnly {
    * Creates a new file that only its owner can access and opens it for writing in one call; fails
    * if anything, a symbolic link included, is already there. The file is not followed if it is a
    * link.
+   *
+   * @throws NotRestrictedException without POSIX permissions, if the file could not be restricted
    */
   public static WritableByteChannel createAndOpen(Path file) throws IOException {
     Set<OpenOption> opts =
@@ -173,17 +193,27 @@ public final class OwnerOnly {
     try {
       restrict(file);
     } catch (IOException | RuntimeException e) {
-      // The file is ours (CREATE_NEW made it) and could not be restricted: remove it, so that
-      // a retry is not refused by it. A file that was already there never reaches this point.
       try {
         channel.close();
-        Files.deleteIfExists(file);
       } catch (IOException | RuntimeException suppressed) {
         e.addSuppressed(suppressed);
       }
-      throw e;
+      throw removed(file, e);
     }
     return channel;
+  }
+
+  /**
+   * Removes what the caller has just made and could not restrict, so that a retry is not refused by
+   * it. Something that was already there never gets here: making it failed first.
+   */
+  private static NotRestrictedException removed(Path made, Exception e) {
+    try {
+      Files.deleteIfExists(made);
+    } catch (IOException | RuntimeException suppressed) {
+      e.addSuppressed(suppressed);
+    }
+    return new NotRestrictedException(e);
   }
 
   /**
@@ -193,10 +223,11 @@ public final class OwnerOnly {
    * anyone but that owner. This is deliberately strict: SYSTEM and Administrators are not exempted,
    * because they can only be recognised by their localized names. A folder the importer made, or
    * {@link #restrict} was applied to, passes. A file system with neither view cannot be checked, so
-   * is not private.
+   * is not private; nor is a folder with no ACL entries (see {@link #allowsOnly}).
    */
   public static boolean isPrivateDirectory(Path dir) throws IOException {
-    if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+    if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+        || !(supports(dir, "posix") || supports(dir, "acl"))) {
       return false;
     }
     UserPrincipal owner = Files.getOwner(dir, LinkOption.NOFOLLOW_LINKS);
@@ -210,40 +241,44 @@ public final class OwnerOnly {
               .lookupPrincipalByName(System.getProperty("user.name"));
       return !shared && owner.equals(me);
     }
-    if (supports(dir, "acl")) {
-      // The owner is the current user, or a group (an elevated user's files are owned by the
-      // Administrators group): whoever else could own it could not be made to share it by us, and
-      // an owner can always rewrite the ACL.
-      if (!(owner instanceof GroupPrincipal)) {
-        UserPrincipal me;
-        try {
-          me =
-              dir.getFileSystem()
-                  .getUserPrincipalLookupService()
-                  .lookupPrincipalByName(System.getProperty("user.name"));
-        } catch (UserPrincipalNotFoundException unknown) {
-          return false;
-        }
-        if (!owner.equals(me)) {
-          return false;
-        }
+    // The owner is the current user, or a group (an elevated user's files are owned by the
+    // Administrators group): whoever else could own it could not be made to share it by us, and
+    // an owner can always rewrite the ACL.
+    if (!(owner instanceof GroupPrincipal)) {
+      UserPrincipal me;
+      try {
+        me =
+            dir.getFileSystem()
+                .getUserPrincipalLookupService()
+                .lookupPrincipalByName(System.getProperty("user.name"));
+      } catch (UserPrincipalNotFoundException unknown) {
+        return false;
       }
-      AclFileAttributeView view =
-          Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-      for (AclEntry entry : view.getAcl()) {
-        if (entry.type() == AclEntryType.ALLOW && !entry.principal().equals(owner)) {
-          return false;
-        }
+      if (!owner.equals(me)) {
+        return false;
       }
-      return true;
     }
-    return false;
+    AclFileAttributeView view =
+        Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+    return allowsOnly(view.getAcl(), owner);
+  }
+
+  /**
+   * Whether an ACL allows its owner access and nobody else. One with no entries does not pass: a
+   * file with no ACL at all, which everyone may use, also reads as an empty list (as on a Windows
+   * drive whose file system keeps none, such as FAT).
+   */
+  private static boolean allowsOnly(List<AclEntry> acl, UserPrincipal owner) {
+    List<AclEntry> allowed = acl.stream().filter(e -> e.type() == AclEntryType.ALLOW).toList();
+    return !allowed.isEmpty() && allowed.stream().allMatch(e -> e.principal().equals(owner));
   }
 
   /**
    * True if only its owner has any access to the file (a link's target): no group or other access
    * with POSIX permissions, otherwise (Windows) no ACL entry that allows anyone but the owner. A
-   * file made here, or {@link #restrict} was applied to, passes. One with neither view does not.
+   * file made here, or {@link #restrict} was applied to, passes, unless its file system accepts
+   * permissions and does not keep them. One with neither view does not. Also answers for a folder,
+   * without asking who owns it ({@link #isPrivateDirectory} does).
    */
   public static boolean isPrivateFile(Path file) throws IOException {
     if (supports(file, "posix")) {
@@ -252,8 +287,8 @@ public final class OwnerOnly {
     }
     if (supports(file, "acl")) {
       UserPrincipal owner = Files.getOwner(file);
-      return Files.getFileAttributeView(file, AclFileAttributeView.class).getAcl().stream()
-          .noneMatch(e -> e.type() == AclEntryType.ALLOW && !e.principal().equals(owner));
+      return allowsOnly(
+          Files.getFileAttributeView(file, AclFileAttributeView.class).getAcl(), owner);
     }
     return false;
   }
