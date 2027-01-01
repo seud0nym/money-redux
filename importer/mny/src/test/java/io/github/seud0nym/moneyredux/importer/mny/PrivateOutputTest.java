@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.google.common.jimfs.Configuration;
 import com.google.common.jimfs.Jimfs;
@@ -16,13 +15,13 @@ import io.github.seud0nym.moneyredux.importer.mny.raw.RawArchiver;
 import io.github.seud0nym.moneyredux.importer.mny.source.MoneySource;
 import io.github.seud0nym.moneyredux.importer.mny.stage.Stager;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -147,14 +146,38 @@ class PrivateOutputTest {
   }
 
   @Test
-  void aFileThatDidNotKeepItsPermissionsIsRefused() throws Exception {
-    Path file = Files.createFile(tmp.resolve("canary-shared"));
-    assumeTrue(Posix.supported(file), "needs POSIX permissions");
-    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"));
+  void aPlainFileThatDidNotKeepItsPermissionsIsRemoved() throws Exception {
+    Path file = tmp.resolve("canary-dropped");
     assertRefused(
         Step.WRITE_RAW,
         Reason.OUTPUT_FILE_PERMISSIONS,
-        assertThrows(StepFailure.class, () -> PrivateOutput.requirePrivate(Step.WRITE_RAW, file)));
+        assertThrows(
+            StepFailure.class,
+            () ->
+                PrivateOutput.createAndOpen(Step.WRITE_RAW, file, SqliteFiles.PLAIN, _ -> false)));
+    assertFalse(Files.exists(file));
+    assertThrows(
+        IOException.class,
+        () ->
+            PrivateOutput.createAndOpen(
+                Step.WRITE_RAW,
+                file,
+                SqliteFiles.PLAIN,
+                _ -> {
+                  throw new IOException();
+                }));
+    assertFalse(Files.exists(file), "nor one that could not be read back");
+
+    PrivateOutput.createFile(Step.WRITE_RAW, file, SqliteFiles.PLAIN);
+    assertTrue(OwnerOnly.isPrivateFile(file), "a retry is not refused by what was left");
+  }
+
+  @Test
+  void anEncryptedFileIsNotReadBack() throws Exception {
+    Path file = tmp.resolve("canary-encrypted");
+    SqliteFiles keyed = SqliteFiles.keyed(new byte[SqliteFiles.KEY_BYTES]);
+    PrivateOutput.createAndOpen(Step.WRITE_RAW, file, keyed, _ -> false).close();
+    assertTrue(OwnerOnly.isPrivateFile(file), "but is made owner-only all the same");
   }
 
   @Test

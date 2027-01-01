@@ -654,6 +654,20 @@ class StageTest {
     assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
   }
 
+  /** A file is no private directory on any system, so this runs on Windows too. */
+  @Test
+  void extractWithAnUnusablePrivateDirectoryKeepsTheEarlierRaw() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("extract-unusable-private"));
+    Files.createFile(out.resolve("private"));
+    byte[] earlier = {1, 2, 3};
+    Files.write(out.resolve("raw.sqlite"), earlier);
+    TestRun.Result r = extract(out);
+    assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
+    assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
+    assertArrayEquals(earlier, Files.readAllBytes(out.resolve("raw.sqlite")));
+    assertFalse(Files.exists(out.resolve("staging.sqlite")), "nothing staged");
+  }
+
   @Test
   void readablePrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
     Path out = Files.createDirectories(tmp.resolve("readable-private"));

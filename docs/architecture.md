@@ -267,9 +267,9 @@ amounts. One class makes them all (`PrivateOutput`, on `OwnerOnly` in `common/`)
   replaces the entries inherited from the folder; that is done while the file is still empty.
 - **Read back before anything is written.** Some drives take a permission without an error and do not keep it (FAT or
   exFAT, some network shares). A plain file that is not owner-only once made is removed, and the run stops with
-  `reason=OUTPUT_FILE_PERMISSIONS`; a private directory stops it with `reason=PRIVATE_DIR_PERMISSIONS`, before any work.
-  Nothing is published, and an earlier `raw.sqlite` or `staging.sqlite` stays as it was. Refusing costs the user little:
-  the output can go to another drive.
+  `reason=OUTPUT_FILE_PERMISSIONS`; a private directory stops it with `reason=PRIVATE_DIR_PERMISSIONS`, before any work,
+  copying the Money file included. Nothing is published, and an earlier `raw.sqlite` or `staging.sqlite` stays as it
+  was. Refusing costs the user little: the output can go to another drive.
 - **An existing private directory is checked, never changed**, on Windows by its ACL: no entry may allow anyone but the
   owner, and an ACL with no entries is refused, since a drive that keeps none reads that way. One made with Explorer also
   lists SYSTEM and Administrators, so it is refused: let the importer make it.

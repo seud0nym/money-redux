@@ -214,6 +214,19 @@ public final class Main {
       if (workParent != null && !Files.isDirectory(workParent)) {
         throw StepFailure.of(Step.ARGS, Reason.WORK_DIR_NOT_A_DIRECTORY);
       }
+      Path privateDir =
+          command == Command.RAW || opts.containsKey(NO_REPORT)
+              ? null
+              : Path.of(opts.getOrDefault("--private", "private"));
+      if (privateDir != null) {
+        // Before raw.sqlite is replaced: a run that cannot write its report publishes nothing.
+        StepFailure.guard(
+            Step.REPORT,
+            () -> {
+              PrivateOutput.directory(Step.REPORT, privateDir);
+              return null;
+            });
+      }
       exit = EXIT_PASS;
       if (command == Command.RAW || command == Command.EXTRACT) {
         exit = raw(Path.of(opts.get("--money")), outDir, workParent, password, files, log, faults);
@@ -221,8 +234,6 @@ public final class Main {
       if (exit == EXIT_PASS && (command == Command.STAGE || command == Command.EXTRACT)) {
         Path rawFile =
             Path.of(opts.getOrDefault("--raw", outDir.resolve(RawArchiver.FILE_NAME).toString()));
-        Path privateDir =
-            opts.containsKey(NO_REPORT) ? null : Path.of(opts.getOrDefault("--private", "private"));
         Stager.Summary s =
             new Stager(files, opts.containsKey(FULL_ACCOUNT_NUMBERS), log)
                 .stage(rawFile, outDir, privateDir, LocalDate.now());

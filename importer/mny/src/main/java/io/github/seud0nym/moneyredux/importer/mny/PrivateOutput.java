@@ -38,6 +38,18 @@ public final class PrivateOutput {
    */
   public static WritableByteChannel createAndOpen(Step step, Path file, SqliteFiles files)
       throws IOException {
+    return createAndOpen(step, file, files, OwnerOnly::isPrivateFile);
+  }
+
+  /** Reads back whether a file is its owner's alone. */
+  @FunctionalInterface
+  interface Readback {
+    boolean isPrivate(Path file) throws IOException;
+  }
+
+  /** For tests, which have no drive that drops permissions. */
+  static WritableByteChannel createAndOpen(
+      Step step, Path file, SqliteFiles files, Readback readback) throws IOException {
     WritableByteChannel channel;
     try {
       channel = OwnerOnly.createAndOpen(file);
@@ -48,7 +60,9 @@ public final class PrivateOutput {
       return channel;
     }
     try {
-      requirePrivate(step, file);
+      if (!readback.isPrivate(file)) {
+        throw StepFailure.of(step, Reason.OUTPUT_FILE_PERMISSIONS);
+      }
       return channel;
     } catch (IOException | RuntimeException e) {
       try {
@@ -58,12 +72,6 @@ public final class PrivateOutput {
         e.addSuppressed(suppressed);
       }
       throw e;
-    }
-  }
-
-  static void requirePrivate(Step step, Path file) throws IOException {
-    if (!OwnerOnly.isPrivateFile(file)) {
-      throw StepFailure.of(step, Reason.OUTPUT_FILE_PERMISSIONS);
     }
   }
 
