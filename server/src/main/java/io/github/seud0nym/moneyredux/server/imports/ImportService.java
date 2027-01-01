@@ -287,7 +287,7 @@ public final class ImportService implements AutoCloseable {
           MnyImport.run(
               target, extracted.staging(), extracted.key(), confirmed, newBook, beforeNewBook, log);
       // Committed: whatever happens next, the import is done and its book is kept.
-      outcome = ImportStatus.done(r);
+      outcome = ImportStatus.done(r, newFile == null && password != null && !password.isEmpty());
       if (newFile != null) {
         book = target;
         newFile.keep();

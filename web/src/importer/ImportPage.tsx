@@ -17,6 +17,7 @@ import {
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { EncryptBook, RekeyDoneNotice } from '../book/EncryptionSettings'
 import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
 import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
 import { useFormatLocale } from '../settings/FormatSettings'
@@ -97,6 +98,52 @@ function Removal({
   )
 }
 
+/** The results whose offer to encrypt was turned down, for as long as this window has them. */
+const declined = new WeakSet<object>()
+
+/**
+ * Offers to encrypt a plain book that an import with a Money password wrote to (D18.10). A window
+ * that may not send a password is not offered it: the page says why (D18.5).
+ */
+function EncryptOffer({ result }: { result: NonNullable<ImportStatus['result']> }) {
+  const { t } = useTranslation()
+  const book = useKnownBookState()
+  const blocked = useSecretsBlocked()
+  const [choice, setChoice] = useState<{ result: object; now: 'accepted' | 'declined' } | null>(
+    null,
+  )
+  const now = choice?.result === result ? choice.now : declined.has(result) ? 'declined' : null
+  if (!result.moneyPassword || blocked || book?.encrypted !== false || now === 'declined') {
+    return null
+  }
+  const decline = () => {
+    declined.add(result)
+    setChoice({ result, now: 'declined' })
+  }
+  if (now === 'accepted') {
+    return (
+      <Stack maw={480}>
+        <EncryptBook onCancel={decline} />
+      </Stack>
+    )
+  }
+  return (
+    <Alert color="blue" title={t('import.encrypt.title')}>
+      <Stack gap="xs">
+        <Text size="sm">{t('import.encrypt.offer')}</Text>
+        <Group>
+          <Button onClick={() => setChoice({ result, now: 'accepted' })}>
+            {t('import.encrypt.accept')}
+          </Button>
+          <Button variant="subtle" onClick={decline}>
+            {t('import.encrypt.decline')}
+          </Button>
+        </Group>
+      </Stack>
+    </Alert>
+  )
+}
+
 function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
@@ -113,6 +160,7 @@ function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
       >
         {t(result.checksPassed ? 'import.checks.passed' : 'import.checks.failed')}
       </Alert>
+      <EncryptOffer result={result} />
       {result.reimport && (
         <Text>
           {t('import.replacedAppEdits', {
@@ -228,6 +276,8 @@ export function ImportPage({
   return (
     <Stack>
       <Title order={1}>{t('import.title')}</Title>
+      {/* Encrypting takes the app off the screen: what came of it is told when it is back. */}
+      <RekeyDoneNotice encryptionOnly />
 
       <Stack gap="xs" component="section" aria-label={t('import.marker.title')}>
         <Title order={2} size="h4">

@@ -193,7 +193,7 @@ function isPending(done: RekeyDone): done is keyof typeof PENDING {
 }
 
 /** The change that just finished, reported after the re-keying screen gave the app back. */
-export function RekeyDoneNotice() {
+export function RekeyDoneNotice({ encryptionOnly = false }: { encryptionOnly?: boolean }) {
   const { t } = useTranslation()
   const done = useRekeyDone()
   // A restore is reported by the backup section.
@@ -202,6 +202,7 @@ export function RekeyDoneNotice() {
   }
   const pending = isPending(done)
   const change = isPending(done) ? PENDING[done] : done
+  if (encryptionOnly && change !== 'encrypted' && change !== 'failed') return null
   return (
     <Alert
       color={change === 'failed' ? 'red' : pending || change === 'decrypted' ? 'yellow' : 'green'}
@@ -240,8 +241,13 @@ export function PlainCopyLeftNotice() {
   )
 }
 
-/** Encrypt this book: a password, then the recovery key, then the copy (plain books only). */
-export function EncryptBook() {
+/**
+ * Encrypt this book: a password, then the recovery key, then the copy (plain books only).
+ *
+ * @param onCancel given when an import's result offers it (D18.10): the user is asked to type the
+ *     Money file's password again, and can still turn the offer down
+ */
+export function EncryptBook({ onCancel }: { onCancel?: () => void }) {
   const { t } = useTranslation()
   const begin = useBeginEncrypt()
   const finish = useFinishEncrypt()
@@ -268,7 +274,7 @@ export function EncryptBook() {
 
   return (
     <Stack gap="sm">
-      <Title order={3}>{t('book.security.encryptTitle')}</Title>
+      <Title order={3}>{t(onCancel ? 'import.encrypt.title' : 'book.security.encryptTitle')}</Title>
       {recoveryKey ? (
         <ConfirmNewKey
           recoveryKey={recoveryKey}
@@ -286,6 +292,7 @@ export function EncryptBook() {
       ) : (
         <form onSubmit={submit} noValidate autoComplete="off">
           <Stack gap="sm">
+            {onCancel && <Text size="sm">{t('import.encrypt.again')}</Text>}
             <Text size="sm">{t('book.security.encryptIntro')}</Text>
             <ResidueWarning />
             {begin.error ? (
@@ -299,12 +306,20 @@ export function EncryptBook() {
               onPassword={setPassword}
               onAgain={setAgain}
               tried={tried}
-              labels={{ password: t('book.setup.password'), again: t('book.setup.confirm') }}
+              labels={{
+                password: t(onCancel ? 'import.encrypt.password' : 'book.setup.password'),
+                again: t('book.setup.confirm'),
+              }}
             />
             <Group>
               <Button type="submit" loading={begin.isPending} disabled={!password}>
                 {t('book.security.encryptContinue')}
               </Button>
+              {onCancel && (
+                <Button variant="subtle" onClick={onCancel} disabled={begin.isPending}>
+                  {t('import.encrypt.decline')}
+                </Button>
+              )}
             </Group>
           </Stack>
         </form>
