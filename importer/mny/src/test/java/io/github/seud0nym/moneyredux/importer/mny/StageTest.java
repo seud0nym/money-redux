@@ -12,6 +12,10 @@ import io.github.seud0nym.moneyredux.importer.mny.fixtures.SyntheticMoney;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.sql.Connection;
@@ -681,12 +685,26 @@ class StageTest {
     assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
   }
 
-  /** Windows: the folder's own ACL lets others in (inherited from the temp folder). */
+  /** Windows: the folder's ACL lets someone else in beside its owner. */
   @Test
   void privateDirectoryWithASharedAclStopsTheRunBeforeAnyWork() throws Exception {
     Path out = Files.createDirectories(tmp.resolve("shared-acl"));
     Path priv = Files.createDirectories(out.resolve("private"));
     assumeTrue(!Posix.supported(priv), "needs ACLs");
+    // Private but for the one entry added, so that only that entry can be what is refused.
+    OwnerOnly.restrict(priv);
+    AclFileAttributeView view = Files.getFileAttributeView(priv, AclFileAttributeView.class);
+    List<AclEntry> widened = new ArrayList<>(view.getAcl());
+    widened.add(
+        AclEntry.newBuilder()
+            .setType(AclEntryType.ALLOW)
+            .setPrincipal(
+                priv.getFileSystem()
+                    .getUserPrincipalLookupService()
+                    .lookupPrincipalByName("Everyone"))
+            .setPermissions(AclEntryPermission.READ_DATA)
+            .build());
+    view.setAcl(widened);
     TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
     assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
     assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
