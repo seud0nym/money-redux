@@ -16,6 +16,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
@@ -60,6 +61,15 @@ class InstanceLockTest {
     Files.createSymbolicLink(lockFile(), other);
     assertThrows(IOException.class, () -> InstanceLock.tryAcquire(dir));
     assertEquals("CANARY_LOCK_LINKED", Files.readString(other));
+  }
+
+  /** As if a pipe took the file's place after it was checked. */
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void openingAPipeDoesNotWaitForAReader() throws Exception {
+    assertEquals(0, new ProcessBuilder("mkfifo", lockFile().toString()).start().waitFor());
+    InstanceLock.openWithoutWaiting(lockFile()).close();
   }
 
   @Test
