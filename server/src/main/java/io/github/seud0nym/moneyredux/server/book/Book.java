@@ -24,9 +24,11 @@ import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
+import java.nio.file.attribute.UserPrincipalLookupService;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -36,6 +38,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -766,17 +769,8 @@ public final class Book implements AutoCloseable {
     if (!fs.supportedFileAttributeViews().contains("acl")) {
       throw new IOException();
     }
-    var owner =
-        fs.getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
-    List<AclEntry> acl =
-        List.of(
-            AclEntry.newBuilder()
-                .setType(AclEntryType.ALLOW)
-                .setPrincipal(owner)
-                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-                .build());
-    // Windows can combine the initial ACL with inherited entries. Keep this empty file
-    // exclusive until its ACL has been set and verified.
+    // Windows gives the new file the folder's inherited entries. Keep this empty file exclusive
+    // until its ACL has been set and verified.
     boolean created = false;
     try (var channel =
         Files.newByteChannel(
@@ -786,18 +780,7 @@ public final class Book implements AutoCloseable {
                 StandardOpenOption.WRITE,
                 windowsShareOption("NOSHARE_READ"),
                 windowsShareOption("NOSHARE_WRITE"),
-                windowsShareOption("NOSHARE_DELETE")),
-            new FileAttribute<List<AclEntry>>() {
-              @Override
-              public String name() {
-                return "acl:acl";
-              }
-
-              @Override
-              public List<AclEntry> value() {
-                return acl;
-              }
-            })) {
+                windowsShareOption("NOSHARE_DELETE")))) {
       created = true;
       if (channel.size() != 0) {
         throw new IOException();
@@ -807,13 +790,25 @@ public final class Book implements AutoCloseable {
       if (view == null) {
         throw new IOException();
       }
-      if (!owner.equals(view.getOwner())) {
-        view.setOwner(owner);
+      UserPrincipal account =
+          processAccount(
+              view.getOwner(),
+              ProcessHandle.current().info().user(),
+              fs.getUserPrincipalLookupService());
+      List<AclEntry> acl =
+          List.of(
+              AclEntry.newBuilder()
+                  .setType(AclEntryType.ALLOW)
+                  .setPrincipal(account)
+                  .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                  .build());
+      // The ACL first: as the file's owner we may always write it, and it then lets us change
+      // the owner.
+      view.setAcl(acl);
+      if (!account.equals(view.getOwner())) {
+        view.setOwner(account);
       }
-      if (!acl.equals(view.getAcl())) {
-        view.setAcl(acl);
-      }
-      if (!owner.equals(view.getOwner()) || !acl.equals(view.getAcl())) {
+      if (!account.equals(view.getOwner()) || !acl.equals(view.getAcl())) {
         throw new IOException();
       }
     } catch (IOException | RuntimeException e) {
@@ -822,6 +817,26 @@ public final class Book implements AutoCloseable {
       }
       throw e;
     }
+  }
+
+  /**
+   * The Windows account this process runs as. That is the owner Windows gave a file the process has
+   * just made, which needs no lookup by name. The owner is a group instead for an elevated process
+   * (Administrators) and for the service accounts; granting to Administrators would shut the user
+   * out once not elevated, so then the process's own account is looked up, by the domain-qualified
+   * name the runtime reports for it. {@code user.name} is not used: it has no domain, and need not
+   * resolve.
+   *
+   * @throws IOException if the owner is a group and the process's account cannot be found
+   */
+  static UserPrincipal processAccount(
+      UserPrincipal newFileOwner, Optional<String> processUser, UserPrincipalLookupService accounts)
+      throws IOException {
+    if (!(newFileOwner instanceof GroupPrincipal)) {
+      return newFileOwner;
+    }
+    String name = processUser.orElseThrow(IOException::new);
+    return accounts.lookupPrincipalByName(name);
   }
 
   // The Windows provider exposes these options outside standard NIO. Refuse staging if the
