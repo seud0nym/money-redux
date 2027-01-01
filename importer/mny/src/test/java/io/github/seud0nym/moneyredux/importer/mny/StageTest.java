@@ -6,11 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.fixtures.SyntheticMoney;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.sql.Connection;
@@ -135,6 +140,10 @@ class StageTest {
     assertTrue(good.console().contains("published=true"));
     Path staging = goodOut.resolve("staging.sqlite");
     assertFalse(Files.exists(goodOut.resolve("staging.sqlite.tmp")));
+    assertTrue(OwnerOnly.isPrivateFile(staging), "staging.sqlite is owner-only, on Windows too");
+    Path priv = goodOut.resolve("private");
+    assertTrue(OwnerOnly.isPrivateDirectory(priv), "so is the private directory");
+    assertTrue(OwnerOnly.isPrivateFile(priv.resolve("report.txt")), "and the report");
     if (Posix.supported(staging)) {
       assertEquals(
           "rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(staging)));
@@ -649,12 +658,53 @@ class StageTest {
     assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
   }
 
+  /** A file is no private directory on any system, so this runs on Windows too. */
+  @Test
+  void extractWithAnUnusablePrivateDirectoryKeepsTheEarlierRaw() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("extract-unusable-private"));
+    Files.createFile(out.resolve("private"));
+    byte[] earlier = {1, 2, 3};
+    Files.write(out.resolve("raw.sqlite"), earlier);
+    TestRun.Result r = extract(out);
+    assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
+    assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
+    assertArrayEquals(earlier, Files.readAllBytes(out.resolve("raw.sqlite")));
+    assertFalse(Files.exists(out.resolve("staging.sqlite")), "nothing staged");
+  }
+
   @Test
   void readablePrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
     Path out = Files.createDirectories(tmp.resolve("readable-private"));
     Path priv = Files.createDirectories(out.resolve("private"));
     assumeTrue(Posix.supported(priv), "needs POSIX permissions");
     Files.setPosixFilePermissions(priv, PosixFilePermissions.fromString("rwxr-xr-x"));
+    TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
+    assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
+    assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
+    assertFalse(Files.exists(out.resolve("staging.sqlite")), "nothing staged");
+    assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
+  }
+
+  /** Windows: the folder's ACL lets someone else in beside its owner. */
+  @Test
+  void privateDirectoryWithASharedAclStopsTheRunBeforeAnyWork() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("shared-acl"));
+    Path priv = Files.createDirectories(out.resolve("private"));
+    assumeTrue(!Posix.supported(priv), "needs ACLs");
+    // Private but for the one entry added, so that only that entry can be what is refused.
+    OwnerOnly.restrict(priv);
+    AclFileAttributeView view = Files.getFileAttributeView(priv, AclFileAttributeView.class);
+    List<AclEntry> widened = new ArrayList<>(view.getAcl());
+    widened.add(
+        AclEntry.newBuilder()
+            .setType(AclEntryType.ALLOW)
+            .setPrincipal(
+                priv.getFileSystem()
+                    .getUserPrincipalLookupService()
+                    .lookupPrincipalByName("Everyone"))
+            .setPermissions(AclEntryPermission.READ_DATA)
+            .build());
+    view.setAcl(widened);
     TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
     assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
     assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());

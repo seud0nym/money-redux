@@ -257,6 +257,29 @@ Decided in issue #164.
   startup is not stopped and an existing folder or file is never changed. If group or others can write to the
   book's folder (the real one, if the book is a symbolic link), or read the book file, the app logs the typed event `book.location_shared` (warn), without a path.
 
+## Importer output files
+
+Decided in issue #68. `raw.sqlite`, `staging.sqlite`, the private report and its directory hold names, payees, memos and
+amounts. One class makes them all (`PrivateOutput`, on `OwnerOnly` in `common/`), by one rule:
+
+- **Owner-only, or the run stops.** With POSIX permissions a file is `rw-------` and the directory `rwx------` from the
+  moment it exists. Without them (Windows) each gets an ACL with a single entry, full control for its owner, which
+  replaces the entries inherited from the folder; that is done while the file is still empty.
+- **Read back before anything is written.** Some drives take a permission without an error and do not keep it (FAT or
+  exFAT, some network shares). A plain file that is not owner-only once made is removed, and the run stops with
+  `reason=OUTPUT_FILE_PERMISSIONS`; a private directory stops it with `reason=PRIVATE_DIR_PERMISSIONS`, before any work,
+  copying the Money file included. Nothing is published, and an earlier `raw.sqlite` or `staging.sqlite` stays as it
+  was. Refusing costs the user little: the output can go to another drive.
+- **An existing private directory is checked, never changed**, on Windows by its ACL: no entry may allow anyone but the
+  owner, and an ACL with no entries is refused, since a drive that keeps none reads that way. One made with Explorer also
+  lists SYSTEM and Administrators, so it is refused: let the importer make it.
+- **The server's imports are not read back.** Their files are encrypted with a key that exists only for that run (schema
+  design D18.7), so nobody else can read them, and a server whose data folder is on such a drive can still import. An
+  error while setting the access still stops them.
+- **The book's own file keeps its rule** (Book files, above): the data folder's ACL applies on Windows, and a drive that
+  keeps no permissions is not refused. A book is encrypted by default, stays where the user put it, and may be shared on
+  purpose, and refusing it would leave the user without their book.
+
 ## Several books
 
 Decided in issue #494 (2026-12-25). **Built so far**: the list (issue #611: `BookList`, `GET /api/books`), and several

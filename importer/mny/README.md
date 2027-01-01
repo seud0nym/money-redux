@@ -25,9 +25,13 @@ java -jar importer/mny/target/importer-mny.jar raw --money <file.mny> --out <dir
 3. Copies every table into `<dir>/raw.sqlite.tmp`, unchanged.
 4. Checks, table by table: the declared row count, the rows read, the rows written and `COUNT(*)` in SQLite must all
    be equal, the column counts must match, and SQLite's `integrity_check` must pass.
-5. Only then renames the file over `<dir>/raw.sqlite` (file mode `rw-------` on Linux). If anything fails, the
-   previous `raw.sqlite` stays as it was and the temp file is deleted.
+5. Only then renames the file over `<dir>/raw.sqlite` (file mode `rw-------`, or on Windows an ACL for its owner
+   alone). If anything fails, the previous `raw.sqlite` stays as it was and the temp file is deleted.
 6. Deletes the Money copy.
+
+If the drive of `--out` cannot keep a file to its owner (FAT or exFAT, such as many USB sticks, and some network
+shares), nothing is written and the run stops with `reason=OUTPUT_FILE_PERMISSIONS`: use a folder on another drive. This
+goes for `staging.sqlite` and the private report too (`docs/architecture.md`, Importer output files).
 
 Run it with Money closed, from the repo root so logs go to the git-ignored `logs/`. Keep `--out` outside the repo
 or under the ignored `data/`.
@@ -87,7 +91,7 @@ java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out 
    - every `v_chk_*` view is empty (when one is not, the first 20 offending Money ids are logged).
    Only if all of these pass is the file renamed over `staging.sqlite`.
 5. **Private report.** Writes `<private>/report.txt` (default `private/`, git-ignored and denied to Claude Code;
-   directory `rwx------`, file `rw-------`). It holds the account list, sorted by name with kind, Money type code,
+   directory `rwx------`, file `rw-------`, or on Windows an ACL for their owner alone). It holds the account list, sorted by name with kind, Money type code,
    dates, opening balance, related account and notes, plus the category tree with hidden categories marked. It is the
    only output with names and amounts, and its location is never logged. With `--no-report` there is no report, and
    the private directory is not used at all: the check input files below are not read either. The server uses this.

@@ -39,6 +39,11 @@
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
     </dependency>
+    <!-- A file system with ACLs and no POSIX permissions, as on Windows, and one with neither. -->
+    <dependency>
+      <groupId>com.google.jimfs</groupId>
+      <artifactId>jimfs</artifactId>
+    </dependency>
   </dependencies>
 
   <build>

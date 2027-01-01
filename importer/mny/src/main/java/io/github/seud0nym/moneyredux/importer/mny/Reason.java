@@ -44,10 +44,15 @@ public enum Reason {
   /** A table named on the command line is not in the raw archive (the name is not echoed). */
   UNKNOWN_TABLE,
   /**
-   * The private directory is not a directory, is writable by group or others, or is owned by
-   * another user.
+   * The private directory is not a directory, gives access to anyone but its owner, is owned by
+   * another user, or is on a drive that cannot keep it to its owner.
    */
   PRIVATE_DIR_PERMISSIONS,
+  /**
+   * An output file could not be limited to its owner (by permissions or an ACL), or was not once
+   * that was set, so nothing was written to it: some drives, such as FAT, keep neither.
+   */
+  OUTPUT_FILE_PERMISSIONS,
   /** A check input file (balances, values or schedules) exists but could not be read. */
   CHECK_INPUT_UNREADABLE
 }

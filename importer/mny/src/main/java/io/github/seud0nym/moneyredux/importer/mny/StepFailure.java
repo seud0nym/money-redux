@@ -42,6 +42,11 @@ public final class StepFailure extends RuntimeException implements FailureWrappe
     return new StepFailure(step, reason, null);
   }
 
+  /** As {@link #of(Step, Reason)}, keeping the exception that led to it for its class names. */
+  public static StepFailure of(Step step, Reason reason, Throwable original) {
+    return new StepFailure(step, reason, original);
+  }
+
   public static StepFailure wrap(Step step, Throwable t) {
     if (t instanceof StepFailure sf) {
       return sf;

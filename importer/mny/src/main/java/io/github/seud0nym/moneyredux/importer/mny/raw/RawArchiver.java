@@ -5,10 +5,10 @@ import com.healthmarketscience.jackcess.DataType;
 import com.healthmarketscience.jackcess.Database;
 import com.healthmarketscience.jackcess.Row;
 import com.healthmarketscience.jackcess.Table;
-import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.Faults;
+import io.github.seud0nym.moneyredux.importer.mny.PrivateOutput;
 import io.github.seud0nym.moneyredux.importer.mny.Reason;
 import io.github.seud0nym.moneyredux.importer.mny.Result;
 import io.github.seud0nym.moneyredux.importer.mny.SqliteFiles;
@@ -112,7 +112,7 @@ public final class RawArchiver {
           Step.WRITE_RAW,
           () -> {
             Files.deleteIfExists(tmp);
-            createPrivateFile(tmp);
+            PrivateOutput.createFile(Step.WRITE_RAW, tmp, files);
             return null;
           });
       Summary summary;
@@ -463,9 +463,5 @@ public final class RawArchiver {
 
   static String quote(String identifier) {
     return '"' + identifier.replace("\"", "\"\"") + '"';
-  }
-
-  private static void createPrivateFile(Path p) throws java.io.IOException {
-    OwnerOnly.createFile(p);
   }
 }
