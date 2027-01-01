@@ -312,57 +312,78 @@ describe('the window WebSocket', () => {
       for (const key of keys) client.setQueryData([key], [])
       return () => keys.filter((k) => client.getQueryState([k])?.isInvalidated)
     }
-    const number = (socket: number, n: number) =>
+    const number = (socket: number, n: number, day = '2025-01-01') =>
       act(() =>
         FakeSocket.all[socket].onmessage?.({
-          data: JSON.stringify({ type: 'changeNumber', number: n }),
+          data: JSON.stringify({ type: 'changeNumber', number: n, day }),
         }),
       )
-    /** Opens a socket, tells it the number, drops it and opens the next. */
-    const reconnect = async (before: number) => {
-      act(() => FakeSocket.all[0].onopen?.())
-      number(0, before)
-      act(() => FakeSocket.all[0].onclose?.())
+    /** Drops the socket and opens the next. */
+    const reconnect = async () => {
+      act(() => FakeSocket.all.at(-1)?.onclose?.())
       await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
-      act(() => FakeSocket.all[1].onopen?.())
+      act(() => FakeSocket.all.at(-1)?.onopen?.())
+    }
+    /** Opens the first socket and tells it the number. */
+    const open = (n: number) => {
+      act(() => FakeSocket.all[0].onopen?.())
+      number(0, n)
     }
 
     it('refetches everything when an import, or another change, was missed', async () => {
       const invalidated = setup()
-      await reconnect(5)
+      open(5)
+      await reconnect()
       number(1, 6)
       expect(invalidated()).toEqual(keys)
     })
 
     it('refetches only what has no number when nothing was missed', async () => {
       const invalidated = setup()
-      await reconnect(5)
+      open(5)
+      await reconnect()
       number(1, 5)
       expect(invalidated()).toEqual(['import', 'books'])
     })
 
-    it('does not count a change heard while connected as missed', async () => {
+    it('refetches for a change that was numbered while connected but not read', async () => {
       const invalidated = setup()
-      act(() => FakeSocket.all[0].onopen?.())
-      number(0, 5)
+      open(5)
+      // Such as another window's new transaction, which sends no message of what changed.
       number(0, 6)
-      act(() => FakeSocket.all[0].onclose?.())
-      await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
-      act(() => FakeSocket.all[1].onopen?.())
+      expect(invalidated()).toEqual([])
+      await reconnect()
       number(1, 6)
-      expect(invalidated()).toEqual(['import', 'books'])
+      expect(invalidated()).toEqual(keys)
     })
 
-    it('refetches everything on a new day, when what is due has changed', async () => {
-      vi.setSystemTime(new Date(2025, 0, 1, 23, 59))
+    it('does not refetch again at the next reconnect', async () => {
+      const client = createQueryClient()
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      render(
+        <I18nextProvider i18n={createI18n('en')}>
+          <QueryClientProvider client={client}>
+            <Probe />
+          </QueryClientProvider>
+        </I18nextProvider>,
+      )
+      const everything = () => invalidate.mock.calls.filter((c) => c.length === 0).length
+      open(5)
+      await reconnect()
+      number(1, 6)
+      expect(everything()).toBe(1)
+      await reconnect()
+      number(2, 6)
+      expect(everything()).toBe(1)
+    })
+
+    it('refetches everything on a new day by the server, when what is due has changed', async () => {
       const invalidated = setup()
-      act(() => FakeSocket.all[0].onopen?.())
-      number(0, 5)
-      act(() => FakeSocket.all[0].onclose?.())
-      vi.setSystemTime(new Date(2025, 0, 2, 8, 0))
-      await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
-      act(() => FakeSocket.all[1].onopen?.())
-      number(1, 5)
+      open(5)
+      // A later message of the new day does not make the window forget that it is behind.
+      number(0, 5, '2025-01-02')
+      await reconnect()
+      number(1, 5, '2025-01-02')
       expect(invalidated()).toEqual(keys)
     })
   })

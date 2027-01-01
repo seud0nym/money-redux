@@ -8,6 +8,8 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.websocket.WsContext;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -25,6 +27,7 @@ final class BookWindows {
 
   private final String id;
   private final Log log;
+  private final Clock clock;
   private final AutoEnter autoEnter;
   private final Predicate<String> isOpenTo;
   private final Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
@@ -63,6 +66,8 @@ final class BookWindows {
     this.id = id;
     this.shown = shown;
     this.log = log;
+    // Null only where a test builds the app and makes no request.
+    this.clock = Objects.requireNonNullElseGet(clock, Clock::systemDefaultZone);
     this.autoEnter = new AutoEnter(clock, log, this::tell);
     this.changeNumber = System.currentTimeMillis();
   }
@@ -150,9 +155,14 @@ final class BookWindows {
   }
 
   /** Under {@code messages}. */
+  private ChangeNumberMessage numberMessage() {
+    return ChangeNumberMessage.of(changeNumber, LocalDate.now(clock));
+  }
+
+  /** Under {@code messages}. */
   private void sendNumber() {
     if (writing == 0 && shown.state() == BookState.UNLOCKED) {
-      send(ChangeNumberMessage.of(changeNumber), Code.CHANGE_BROADCAST_FAILED);
+      send(numberMessage(), Code.CHANGE_BROADCAST_FAILED);
     }
   }
 
@@ -205,7 +215,7 @@ final class BookWindows {
         ctx.send(BookHandler.BookMessage.of(id, shown));
         // While a request is writing, the number follows when it ends.
         if (writing == 0 && shown.state() == BookState.UNLOCKED) {
-          ctx.send(ChangeNumberMessage.of(changeNumber));
+          ctx.send(numberMessage());
         }
       } catch (RuntimeException e) {
         log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();

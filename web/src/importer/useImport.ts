@@ -239,8 +239,8 @@ const SOCKET_SESSION_ENDED = 4401
  * down when no window holds one. Reconnects with backoff after a drop or a silence, and stops on a 401
  * (a browser does not show a socket's handshake status, so a socket that never opened is followed by
  * a plain request to find out). A change to a security refetches the queries that show securities.
- * After a reconnect it refetches every query only if the server's change number shows that the
- * window missed a change.
+ * After a reconnect it refetches every query only if the server's change number, or its day, has
+ * moved since the window last read everything.
  * It also listens for the import's progress: the import screen shows it, and when a run finishes
  * every query is refetched, so other open screens (accounts, registers) show the new data.
  *
@@ -258,10 +258,12 @@ export function useImportEvents(): boolean {
     let stopped = false
     const refused = markUnauthorizedLater()
     let wasConnected = false
-    // The last change number heard (`ChangeNumberMessage`), of which book, and on which day. A new
-    // day counts as a change: what is due, and today's balances, follow the date, and the bills
-    // entered automatically are entered only when the server is asked for something.
-    let known: { book: string | null | undefined; number: number; day: string } | undefined
+    // The change number (`ChangeNumberMessage`) when the window last read everything: of which book,
+    // and on which day by the server's clock. A number heard later does not move it, as not every
+    // change says what to read again: the next reconnect does that. A new day counts as a change:
+    // what is due, and today's balances, follow the date, and the bills entered automatically are
+    // entered only when the server is asked for something.
+    let known: { book: string | null | undefined; number: number; day?: string } | undefined
     let attempt = 0
     let probe: AbortController | undefined
     let grace: ReturnType<typeof setTimeout> | undefined
@@ -340,6 +342,7 @@ export function useImportEvents(): boolean {
           plainCopyLeft?: boolean
           /** Of a change number message. */
           number?: number
+          day?: string
         }
         try {
           message = JSON.parse(String(event.data))
@@ -367,15 +370,15 @@ export function useImportEvents(): boolean {
           return
         }
         if (message.type === 'changeNumber' && typeof message.number === 'number') {
-          const now = { book: shownBook(), number: message.number, day: new Date().toDateString() }
-          if (
-            catchingUp &&
-            (known?.book !== now.book || known?.number !== now.number || known?.day !== now.day)
-          ) {
+          const now = { book: shownBook(), number: message.number, day: message.day }
+          const otherBook = !known || known.book !== now.book
+          if (catchingUp && (otherBook || known?.number !== now.number || known?.day !== now.day)) {
             void client.invalidateQueries()
+            known = now
+          } else if (otherBook) {
+            known = now
           }
           catchingUp = false
-          known = now
           return
         }
         // Another window, or this one, changed a security: read what shows securities again.
