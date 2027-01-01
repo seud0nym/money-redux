@@ -268,6 +268,12 @@ class SyntheticSampleTest {
       assertEquals(wanted.size(), bills.size(), "number of scheduled bills");
       assertEquals(wanted, bills.stream().sorted().toList(), "scheduled bills");
 
+      assertEquals(
+          Map.of("average", 3L, "fixed", 11L),
+          longs(
+              c, "SELECT amount_method, occurrences_done FROM schedule WHERE occurrences_done > 0"),
+          "payments made of each bill (Electricity has later rows with an old count)");
+
       // Bill links: every payment of a staged schedule carries its schedule, occurrence and iinst.
       assertEquals(
           Map.of("linked", 14L),

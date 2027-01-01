@@ -27,7 +27,9 @@ import java.util.TreeMap;
  *       {@code iinstNextUnpaid} carries the date of that occurrence; advance from it by the
  *       remaining occurrences. Matches 32 of the real file's 33 bills (Money records a date change
  *       as a new row from that occurrence on);
- *   <li>ended: {@code cInstMax} set and reached, or {@code dtMax} before today;
+ *   <li>ended: {@code cInstMax} set and reached by the head's {@code iinstNextUnpaid} (a later
+ *       row's own is out of date), or {@code dtMax} before today. Money ends a deleted bill that
+ *       has payments this way;
  *   <li>entered automatically: the latest row's {@code cDaysAutoEnter} is 0 or more, the number of
  *       days before the due date;
  *   <li>active: not ended and next due no more than {@link #OVERDUE_DAYS} days ago (abandoned
@@ -332,12 +334,14 @@ public final class Schedules {
       // next unpaid instance holds the date of that occurrence; advance from it by the remaining
       // occurrences.
       List<BillProfile.Row> billRows = rowsByHead.getOrDefault(head.hbill(), List.of(head));
-      LocalDate next = fromSegment(head, billRows, nz(head.iinstNextUnpaid()), f);
+      // Only the head's count is kept up to date: a later row's is not (an estimated bill with 3
+      // payments has 1 on its latest row), so a deleted bill would never reach its limit by it.
+      long nextUnpaid = nz(head.iinstNextUnpaid());
+      LocalDate next = fromSegment(head, billRows, nextUnpaid, f);
       countEdits(billRows, tally);
       LocalDate end = MoneyValues.usableDate(b.dtMax());
       Integer max = nz(b.cInstMax()) > 0 ? (int) nz(b.cInstMax()) : null;
-      boolean ended =
-          (max != null && nz(b.iinstNextUnpaid()) >= max) || (end != null && end.isBefore(today));
+      boolean ended = (max != null && nextUnpaid >= max) || (end != null && end.isBefore(today));
       boolean isActive = !ended && !next.isBefore(today.minusDays(OVERDUE_DAYS));
       if (f.frequency().equals("once")) {
         isActive = !ended && st == 3 && !next.isBefore(today.minusDays(OVERDUE_DAYS));
@@ -530,7 +534,7 @@ public final class Schedules {
               nextDue,
               end,
               max,
-              (int) Math.max(0, nz(b.iinstNextUnpaid())),
+              (int) Math.max(0, nextUnpaid),
               autoEnterDays != null,
               autoEnterDays == null ? 0 : autoEnterDays,
               isActive,
