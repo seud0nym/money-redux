@@ -64,7 +64,7 @@ final class BookWindows {
     this.shown = shown;
     this.log = log;
     this.autoEnter = new AutoEnter(clock, log, this::tell);
-    this.changeNumber = clock.millis();
+    this.changeNumber = System.currentTimeMillis();
   }
 
   /**

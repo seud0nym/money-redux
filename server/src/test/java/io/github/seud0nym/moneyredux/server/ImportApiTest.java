@@ -571,7 +571,7 @@ class ImportApiTest {
         http.send(
             HttpRequest.newBuilder(URI.create(url("/api/payees")))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"CANARY_PAYEE\"}"))
+                .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"CANARY_PAYEE_ONE\"}"))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
     assertEquals(201, r.statusCode(), r.body());
@@ -581,6 +581,7 @@ class ImportApiTest {
     long after = numbers(messages).get(1);
     assertTrue(after > before);
     assertEquals(after, numberOnConnect());
+    assertNoCanaryInLog();
   }
 
   /** The change number a window is given as it connects. */
