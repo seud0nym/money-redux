@@ -74,7 +74,16 @@ class DataFolderAclTest {
   /** What a folder in the user's profile inherits: the user, SYSTEM and Administrators. */
   @Test
   void aFolderWithWhatTheProfileGivesItIsAccepted() throws Exception {
-    DataFolder.prepare(Files.createDirectory(tmp.resolve(CANARY)), true);
+    Path dir = Files.createDirectory(tmp.resolve(CANARY));
+    // TEMPORARY diagnostic: the CI runner's own accounts only; removed in the next commit.
+    System.out.println(
+        "DIAG owner="
+            + Files.getOwner(dir)
+            + " user="
+            + ProcessHandle.current().info().user()
+            + " acl="
+            + Files.getFileAttributeView(dir, AclFileAttributeView.class).getAcl());
+    DataFolder.prepare(dir, true);
   }
 
   @ParameterizedTest
