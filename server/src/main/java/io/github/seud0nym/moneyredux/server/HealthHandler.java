@@ -18,6 +18,9 @@ final class HealthHandler {
       methods = HttpMethod.GET,
       operationId = "getHealth",
       summary = "Server health",
+      description =
+          "For monitors. Needs no session in server mode, and says nothing of who asks; standalone"
+              + " needs its token.",
       tags = {"System"},
       responses = {
         @OpenApiResponse(

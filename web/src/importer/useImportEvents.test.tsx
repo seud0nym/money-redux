@@ -97,10 +97,12 @@ describe('the window WebSocket', () => {
   })
 
   it('stops and shows the translated message when the server answers 401', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 401 }))
+    const asked = vi.fn().mockResolvedValue({ status: 401 })
+    vi.stubGlobal('fetch', asked)
     mount()
     act(() => FakeSocket.all[0].onclose?.())
     await flush()
+    expect(asked).toHaveBeenCalledWith('/api/session', expect.anything())
     expect(
       screen.getByText('This window is no longer connected to the app. Open the app again.'),
     ).toBeInTheDocument()
@@ -137,7 +139,7 @@ describe('the window WebSocket', () => {
     expect(FakeSocket.all).toHaveLength(2)
   })
 
-  it('keeps reconnecting when the health request never answers', async () => {
+  it('keeps reconnecting when the session request never answers', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(

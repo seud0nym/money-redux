@@ -200,7 +200,8 @@ adds to the network, `Host` and `Origin` rules above, which stay.
   cookie itself: a browser sends it to every service on the same host name, whatever the port, so the app should have
   a host name of its own unless every other service on that name is trusted. A session ends 12
   hours after its last request, and 30 days after the sign-in at the latest. Sessions are held in memory only, so a
-  restart signs everyone out. `GET /api/health` and connecting the WebSocket never keep one alive, as a window
+  restart signs everyone out. `GET /api/session`, which the web app asks to learn whether its session is still
+  alive, and connecting the WebSocket never keep one alive, as a window
   left open does both by itself. What such a window fetches again after someone's change, a finished import or a
   dropped connection does count as use; the 30 days end it all the same.
 - **A window acts only for the sign-in it shows** (issue #508). All tabs of a browser share the cookie, so one can
@@ -215,8 +216,9 @@ adds to the network, `Host` and `Origin` rules above, which stay.
 - **Open without a session:** `GET /api/sign-in` (whether this browser is signed in, whether the first account is still
   to be made, whether a password may be sent, and whether there is an OIDC provider), `POST /api/sign-in`,
   `POST /api/sign-in/first`, with a provider also `POST /api/sign-in/oidc` and `GET /api/sign-in/oidc/callback`, and the web
-  app's files, which hold no data. Everything else under `/api/`, `/api/health`, `/api/about` and the OpenAPI
-  description included, needs one.
+  app's files, which hold no data. `GET /api/health` is open too, for monitoring tools (issue #509): it gives only
+  `status` and `mode`, the same to everyone. Everything else under `/api/`, `/api/session`, `/api/about` and the
+  OpenAPI description included, needs one.
 - **Signing in and unlocking the book stay separate** (schema design D18.5). A signed-in user may use the book;
   roles are not part of this decision. Someone who knows the book's password can let their own sign-in password unlock
   it too (issue #506): *Settings → People → Unlock the book when you sign in*. It is off until they turn it on, as
