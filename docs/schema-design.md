@@ -184,6 +184,9 @@ How V15 (`V15__keep_full_account_numbers.sql`) implements `book.keep_full_accoun
 every book until its user turns it on, or 1. No `CHECK` ties it to `account.account_number_secret`, which is in another
 table: turning it off clears that column in the same transaction.
 
+How V16 (`V16__book_mny_file_identity.sql`) implements `book.mny_file_identity` (section 3.1, D15): null in every book until its next
+Money import, which records it. The `CHECK` is the one of `mny_identity`.
+
 ## 2. Diagrams
 
 ### 2.1 Whole schema (relationships only)
@@ -429,7 +432,8 @@ One row: settings of this set of books.
 | `base_currency_code` | TEXT FK `currency` RESTRICT | no | reports and net worth convert to this |
 | `budget_start_month` | INTEGER | no | 1–12, default 1 |
 | `keep_full_account_numbers` | INTEGER | no | V15: 1 when the user has chosen to keep whole account numbers (D11); 0 by default |
-| `mny_identity` | TEXT | yes | the Money file the book was imported from (D15): staging's `meta.source_identity`, a SHA-256 in lowercase hex of the file's MSISAM salt, never its name; set by the first import, null before. Sensitive: the hash does not hide the salt, so never logged or returned (docs/privacy-and-logging.md) |
+| `mny_identity` | TEXT | yes | the Money file the book was imported from (D15): staging's `meta.source_identity`, a SHA-256 in lowercase hex of the file's MSISAM salt, never its name; set by each import, null until one has recorded it. Sensitive: the hash does not hide the salt, so never logged or returned (docs/privacy-and-logging.md) |
+| `mny_file_identity` | TEXT | yes | V16: Money's own id for that file (D15): staging's `meta.source_file_id`, a SHA-256 in lowercase hex; null before the first import with staging 18, and for a file that has none. Never logged or returned |
 | `created_at_ms`, `updated_at_ms` | INTEGER | no | |
 
 #### `app_user`
@@ -1466,7 +1470,8 @@ memo, would be in the book twice, as nothing can tell the two are one.
 | Made in the app, or downloaded by it: a price of a security from Money | Deleted, confirmed and counted with those (below) |
 
 - Rows are matched only by table and `mny_id`. A re-import of a different Money file (another file's ids) is refused:
-  `book` records the source file's identity (the MSISAM salt at header offset 0x72 hashed, never the file name).
+  `book` records the source file's identity (the MSISAM salt at header offset 0x72 and Money's own id for the file, both
+  hashed, never the file name).
 - "Edited in the app since the last import" = `updated_at_ms` later than the previous `import_run`'s finish time.
 - Each re-import is one `import_run` with counts per table and action in `counts_json`; it runs in one transaction,
   so a failure changes nothing.
@@ -1613,11 +1618,16 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   below the third level moves up beside its old parent, with what uses it (issue #413). One made in the app whose name
   is taken there is merged into the one that has it; one gone from Money, if still used, stops the re-import (`HIDDEN_NAME_TAKEN`).
   Unused ones are removed as usual.
-- A book whose first import recorded no identity (one imported before `book.mny_identity` existed) cannot be
-  re-imported (`BOOK_IDENTITY_MISSING`), unless the user confirms in the request that the staging file comes from
-  the book's own Money file. The staging file's identity is then recorded in the re-import's transaction, so a
-  failed re-import records nothing, and the run's `counts_json` says so (`identity_adopted`); later re-imports
-  check it as usual. A book that has an identity never takes another, confirmed or not (`DIFFERENT_FILE`).
+- How a file is known as the book's (amended 2027-01-01: Money can replace the salt when it closes a file, which refused
+  a book's own file):
+  - The salt recorded, or else Money's own id for the file (`book.mny_file_identity`), is the file's: it is the book's.
+  - The book has recorded no id, and either the file has one and the salt is another, or the book recorded no salt:
+    `BOOK_IDENTITY_MISSING`, unless the user confirms in the request that the file is the book's own. The run's `counts_json` then says so
+    (`identity_adopted`).
+  - Otherwise `DIFFERENT_FILE`, confirmed or not: another id than the recorded one, or another salt and a file with no id.
+  - Unless the salt is the one recorded, at least half of the book's transactions from Money must have the same date and
+    amount in the file, whatever the id or the user says (`DIFFERENT_FILE`): another file's rows would replace the book's.
+  - Each re-import records the file's present salt and id, in its transaction, so a failed one records nothing.
 - Order: rows gone from Money that nothing uses are deleted before any write (a category moved deeper must not
   still hold a subcategory Money deleted); rows are written in the fresh copy's order, shallower categories first;
   unique values (names, an investment activity's cash leg) are given up before they move. A row already hidden by an earlier re-import, whose name nothing needs, is left as it is. The
@@ -1625,8 +1635,8 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 - The identity guards against importing the wrong Money file by mistake; it is not proof of origin. A staging file
   is trusted as the importer's own output from a file the user chose (four salt bytes can also repeat between
   files).
-- Money keeps the salt at 0x72 when it edits and saves a file, and when it restores a backup (verified on a real
-  file, `importer/mny/docs/money-notes.md`); a new file gets a different one.
+- Money often keeps the salt at 0x72 when it edits and saves a file, and when it restores a backup, but not always
+  (`importer/mny/docs/money-notes.md`); a new file gets a different one.
 - `counts_json`: `{"replaced_app_edits": n, "identity_adopted": 0 or 1, "tables": {"<table>": {"inserted", "updated", "deleted", "hidden",
   "app_removed", "made_unfinished", "replaced_app_edits"}}, "money": {<the first import's counts for this file>}}`.
 - Afterwards every imported row is compared with the copy again and the `v_chk_*` views are run; any difference
@@ -3010,7 +3020,7 @@ The other rules:
 
 ## 6. Staging to app mapping
 
-Staging version 17. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 18. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
 stops the `ImportException.Reason` constants. Into a book that already has a Money import it re-imports instead (D15). A first import refuses a book that already has a ledger
@@ -3022,7 +3032,7 @@ book whose base currency has other than two decimal places.
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 17; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
+| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_file_id` to `book.mny_file_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 18; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
 | `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's `account_kind_default` (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card, but 0 for a bank or cash account linked to an investment account, whichever of the two holds the link (3.2) |
 | `account.is_paid_in_full`, `statement_day` (staging 11) | `account.payment_rule` `statement_balance` with `statement_day` (D20) | only for a card paid in full whose closing day is known (counted): the rule needs the day. An open card paid in full without one is counted and keeps the amount on its bill, until the user sets both the day and the rule on the card. A card not paid in full gets neither. Set after the next-bill check (6.2), which compares with Money's amounts; the bill keeps its own amount and `amount_method`. `last_statement_on`, `src_cpm` not stored |

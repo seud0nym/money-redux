@@ -26,6 +26,7 @@ import org.jooq.impl.SQLDataType;
 record Staged(
     String extractorVersion,
     String sourceIdentity,
+    String sourceFileId,
     Long sourceSavedAtMs,
     Long extractedAtMs,
     List<Institution> institutions,
@@ -172,6 +173,7 @@ record Staged(
     return new Staged(
         meta.get("extractor_version"),
         identity(meta.get("source_identity")),
+        identity(meta.get("source_file_id")),
         epochMs(meta.get("source_mtime")),
         epochMs(meta.get("extracted_at")),
         rows(db, "LSSL", "select id, name, notes, is_hidden from institution order by id")

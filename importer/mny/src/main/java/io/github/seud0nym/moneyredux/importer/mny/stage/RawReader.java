@@ -12,18 +12,22 @@ import io.github.seud0nym.moneyredux.importer.mny.log.Field;
 import io.github.seud0nym.moneyredux.importer.mny.raw.RawArchiver;
 import io.github.seud0nym.moneyredux.importer.mny.raw.VerbatimUtf16;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.EnumSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Read-only access to raw.sqlite, with checks that the columns the transform relies on exist. */
 public final class RawReader implements AutoCloseable {
@@ -47,6 +51,10 @@ public final class RawReader implements AutoCloseable {
   public record Need(String column, Want want) {}
 
   record ColumnInfo(int no, DataType type) {}
+
+  private static final Pattern GUID =
+      Pattern.compile("\\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}}");
+  private static final String NO_GUID = "{00000000-0000-0000-0000-000000000000}";
 
   private final Connection conn;
   private final Log log;
@@ -106,6 +114,32 @@ public final class RawReader implements AutoCloseable {
         return rs.next() ? rs.getString(1) : null;
       }
     }
+  }
+
+  /**
+   * The SHA-256, in lowercase hex, of Money's own id for the file ({@code DHD.mguidFile}), which
+   * stays when Money replaces the salt in the file's header. Null when the file has none, or not
+   * exactly one that looks like an id.
+   */
+  String fileId() {
+    if (!hasColumn("DHD", "mguidFile")) {
+      return null;
+    }
+    return StepFailure.guard(
+        Step.READ_RAW,
+        () -> {
+          try (Statement st = conn.createStatement();
+              ResultSet rs = st.executeQuery("SELECT DISTINCT UPPER(\"mguidFile\") FROM \"DHD\"")) {
+            String id = rs.next() ? rs.getString(1) : null;
+            if (id == null || rs.next() || !GUID.matcher(id).matches() || id.equals(NO_GUID)) {
+              return null;
+            }
+            return HexFormat.of()
+                .formatHex(
+                    MessageDigest.getInstance("SHA-256")
+                        .digest(id.getBytes(StandardCharsets.US_ASCII)));
+          }
+        });
   }
 
   /**

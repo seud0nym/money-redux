@@ -72,8 +72,9 @@ public final class Stager {
           "/schema/0014_auto_enter_days.sql",
           "/schema/0015_account_numbers.sql",
           "/schema/0016_full_account_numbers.sql",
-          "/schema/0017_category_flags.sql");
-  static final String SCHEMA_VERSION = "17";
+          "/schema/0017_category_flags.sql",
+          "/schema/0018_source_file_id.sql");
+  static final String SCHEMA_VERSION = "18";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -456,6 +457,7 @@ public final class Stager {
     String sourceSize;
     String sourceMtime;
     String sourceIdentity;
+    String sourceFileId;
     try (RawReader raw = RawReader.open(rawFile, files, log)) {
       raw.require(NEEDS);
       raw.profile(NEEDS);
@@ -464,6 +466,7 @@ public final class Stager {
       sourceSize = StepFailure.guard(Step.READ_RAW, () -> raw.meta("source_size_bytes"));
       sourceMtime = StepFailure.guard(Step.READ_RAW, () -> raw.meta("source_mtime"));
       sourceIdentity = StepFailure.guard(Step.READ_RAW, () -> raw.meta("source_identity"));
+      sourceFileId = raw.fileId();
     }
     if (sourceIdentity == null) {
       // An archive from before the identity was recorded: the server would refuse its staging.
@@ -631,7 +634,8 @@ public final class Stager {
                   extractedAt,
                   sourceSize,
                   sourceMtime,
-                  sourceIdentity);
+                  sourceIdentity,
+                  sourceFileId);
               return null;
             });
         written = true;
@@ -1241,7 +1245,8 @@ public final class Stager {
       String extractedAt,
       String sourceSize,
       String sourceMtime,
-      String sourceIdentity)
+      String sourceIdentity,
+      String sourceFileId)
       throws Exception {
     try (Statement st = conn.createStatement()) {
       for (String sql : schemas()) {
@@ -1262,6 +1267,7 @@ public final class Stager {
         {"source_size_bytes", sourceSize},
         {"source_mtime", sourceMtime},
         {"source_identity", sourceIdentity},
+        {"source_file_id", sourceFileId},
       };
       for (String[] r : rows) {
         if (r[1] == null) {

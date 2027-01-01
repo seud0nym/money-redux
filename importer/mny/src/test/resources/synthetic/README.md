@@ -16,6 +16,9 @@ Rules:
 | sample.mny | Fairly complete collection of budget accounts, and investments, with hand generated transactions (all made up). Covers bank, cash, credit card (paid in full and not), asset, liability, seven loans (annual, quarterly, four-monthly, monthly, twice-monthly, fortnightly and weekly payments), a mortgage with redraw, investment accounts with linked cash accounts, and 15 scheduled bills of every frequency | Current balances of all accounts, the value and holdings of the four investment accounts, and the scheduled bills: see the associated .csv files. `SyntheticSampleTest` asserts them |
 | passworded.mny | Copy of sample.mny but password protected, made before the payment numbers below were typed and the category settings below were changed | Password: money-redux. `SyntheticSampleTest` extracts it with `MONEY_PASSWORD` and expects the same values as sample.mny |
 
+The two files are one file to Money: same id in `DHD.mguidFile`, but Money replaced the salt in the header of
+sample.mny when it was edited on 2027-01-01. `MnyImportSampleTest` re-imports one over the other, so keep them that way.
+
 ## CSV files
 
 Report files exported from **sample.mny**:

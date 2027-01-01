@@ -369,4 +369,51 @@ class MnyImportSampleTest {
       assertFalse(text.contains(identity), "the file identity is never logged");
     }
   }
+
+  /**
+   * Money replaced the salt between the two committed samples, which are one file (sample README).
+   * The older one is imported, then the newer is re-imported with no confirmation.
+   */
+  @Test
+  void aSampleWhoseSaltMoneyReplacedIsStillTheSameFile() throws Exception {
+    Path older = staging("passworded.mny", Map.of("MONEY_PASSWORD", "money-redux"));
+    Path newer = staging("sample.mny", Map.of());
+    try (BookFixture bk = BookFixture.create(Files.createDirectories(tmp.resolve("book")), true)) {
+      MnyImport.run(bk.book, older, bk.log);
+      var before =
+          bk.dsl().select(BOOK.MNY_IDENTITY, BOOK.MNY_FILE_IDENTITY).from(BOOK).fetchSingle();
+
+      ImportResult again = MnyImport.run(bk.book, newer, bk.log);
+
+      assertTrue(again.reimport());
+      assertFalse(again.identityAdopted());
+      var after =
+          bk.dsl().select(BOOK.MNY_IDENTITY, BOOK.MNY_FILE_IDENTITY).from(BOOK).fetchSingle();
+      // assertTrue, not assertEquals: a failure must not print an identity.
+      assertFalse(before.value1().equals(after.value1()), "the salts differ");
+      assertTrue(before.value2().equals(after.value2()), "the file's own id is the same");
+      assertFalse(bk.logged().contains(after.value2()), "the file's id is never logged");
+    }
+  }
+
+  private Path staging(String sample, Map<String, String> env) throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("out-" + sample));
+    ByteArrayOutputStream console = new ByteArrayOutputStream();
+    int exit =
+        io.github.seud0nym.moneyredux.importer.mny.Main.run(
+            new String[] {
+              "extract",
+              "--money",
+              SAMPLE.resolveSibling(sample).toString(),
+              "--out",
+              out.toString(),
+              "--logs",
+              tmp.resolve("logs").toString(),
+              "--no-report"
+            },
+            env,
+            new PrintStream(console, true, StandardCharsets.UTF_8));
+    assertEquals(0, exit, () -> "the sample extracts: " + console.toString(StandardCharsets.UTF_8));
+    return out.resolve("staging.sqlite");
+  }
 }

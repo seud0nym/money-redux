@@ -34,7 +34,7 @@ import org.jooq.DSLContext;
 public final class MnyImport {
 
   /** The staging schema version this build reads. */
-  public static final int STAGING_VERSION = 17;
+  public static final int STAGING_VERSION = 18;
 
   /**
    * Staging holds every amount in hundredths, so the book's base currency must have two decimal
@@ -57,10 +57,10 @@ public final class MnyImport {
    * What the user confirms with an import.
    *
    * @param ownFile the staging file comes from the book's own Money file. Used only by a re-import
-   *     into a book with no recorded identity (one imported before it existed): the identity is
-   *     then recorded with the re-import ({@link ImportResult#identityAdopted()}). Without it such
-   *     a book is refused ({@code BOOK_IDENTITY_MISSING}); a book that has an identity never takes
-   *     another ({@code DIFFERENT_FILE}).
+   *     into a book that cannot tell by itself, since it has not recorded Money's id for the file:
+   *     the identity is then recorded with the re-import ({@link ImportResult#identityAdopted()}).
+   *     Without it such a book is refused ({@code BOOK_IDENTITY_MISSING}). A file with another id,
+   *     or whose transactions are not the book's, is refused all the same ({@code DIFFERENT_FILE}).
    * @param older a re-import of a snapshot saved earlier than the last import's is to go ahead
    *     (design D15b); without it, it is refused ({@code SOURCE_OLDER})
    * @param removals how many rows made in the app a re-import may remove, as the refusal told

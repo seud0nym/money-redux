@@ -32,7 +32,10 @@ public final class ImportException extends RuntimeException implements FailureWr
      * The staging file does not name the Money file it came from ({@code meta.source_identity}).
      */
     SOURCE_IDENTITY_MISSING,
-    /** A re-import into a book whose first import recorded no Money file identity. */
+    /**
+     * A re-import into a book that cannot tell whether the file is its own, since it has not
+     * recorded Money's id for the file; the user can confirm that it is.
+     */
     BOOK_IDENTITY_MISSING,
     /** A re-import from another Money file than the one the book was imported from. */
     DIFFERENT_FILE,

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.fixtures.SyntheticMoney;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -470,7 +471,7 @@ class StageTest {
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "17")));
+    assertTrue(meta.contains(row("schema_version", "18")));
     String identity =
         (String)
             meta.stream().filter(r -> r.get(0).equals("source_identity")).findFirst().get().get(1);
@@ -615,6 +616,55 @@ class StageTest {
     assertEquals(Main.EXIT_FAILURE, r.exit());
     assertTrue(r.console().contains("step=READ_RAW reason=RAW_IDENTITY_MISSING"), r.console());
     assertArrayEquals(before, sha256(d[0].resolve("staging.sqlite")));
+  }
+
+  @Test
+  void theFilesOwnIdIsHashedInUpperCaseOrLeftOut() throws Exception {
+    String id = "{0A1B2C3D-0000-4000-8000-00000000000A}";
+    String hash =
+        HexFormat.of()
+            .formatHex(
+                MessageDigest.getInstance("SHA-256")
+                    .digest(id.getBytes(StandardCharsets.US_ASCII)));
+    assertEquals(List.of(hash), fileIds("file_id", id));
+    assertEquals(List.of(hash), fileIds("file_id_lower", id.toLowerCase(java.util.Locale.ROOT)));
+    assertEquals(List.of(), fileIds("file_id_none"));
+    assertEquals(List.of(), fileIds("file_id_two", id, id.replace('A', 'B')));
+    assertEquals(List.of(), fileIds("file_id_odd", "CANARY_ID"));
+    assertEquals(List.of(), fileIds("file_id_zero", "{00000000-0000-0000-0000-000000000000}"));
+  }
+
+  /** What staging has as {@code source_file_id} when Money's DHD rows hold these ids. */
+  private static List<String> fileIds(String name, String... ids) throws Exception {
+    List<String> sql =
+        new ArrayList<>(
+            List.of(
+                "CREATE TABLE DHD (mguidFile TEXT)",
+                "INSERT INTO _raw_table VALUES (9999, 'DHD', 1, 0, 0)",
+                "INSERT INTO _raw_column VALUES (9999, 1, 'mguidFile', 'GUID', 'TEXT', 16, NULL, NULL)"));
+    for (String id : ids) {
+      sql.add("INSERT INTO DHD VALUES ('" + id + "')");
+    }
+    Path[] d = alteredRaw(name, sql.toArray(String[]::new));
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_PASS, r.exit(), r.console());
+    List<String> out = new ArrayList<>();
+    try (Connection c =
+            DriverManager.getConnection("jdbc:sqlite:" + d[0].resolve("staging.sqlite"));
+        Statement st = c.createStatement();
+        ResultSet rs = st.executeQuery("SELECT value FROM meta WHERE key = 'source_file_id'")) {
+      while (rs.next()) {
+        out.add(rs.getString(1));
+      }
+    }
+    String logged = r.all().toUpperCase(java.util.Locale.ROOT);
+    for (String id : ids) {
+      assertFalse(logged.contains(id.toUpperCase(java.util.Locale.ROOT)), "no id is logged");
+    }
+    for (String hash : out) {
+      assertFalse(r.all().contains(hash), "no id's hash is logged");
+    }
+    return out;
   }
 
   @Test

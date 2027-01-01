@@ -869,7 +869,7 @@
     },
     "reason": {
       "EXTRACT_FAILED": "The Money file could not be read. Check that it is a Money file and that the password is right.",
-      "EXTRACT_VERIFY_FAILED": "The Money file was read, but its own checks failed, so nothing was imported.",
+      "EXTRACT_VERIFY_FAILED": "The Money file was read, but its own checks failed, so nothing was imported. If the file is open in Money, close Money and import it again.",
       "INTERNAL_ERROR": "The import could not be completed.",
       "ALREADY_IMPORTED": "This book already has a Money import.",
       "NO_BOOK": "This book has not been made yet. Reload the page, choose its base currency and name, then import again.",
@@ -877,7 +877,7 @@
       "NEW_BOOK_INVALID": "The new book's base currency or name is not valid.",
       "BOOK_NOT_EMPTY": "This book already has data, so a first import is not possible.",
       "DIFFERENT_FILE": "This is not the Money file this book was imported from.",
-      "BOOK_IDENTITY_MISSING": "This book was imported before the file could be recognised. Confirm that this is the same Money file, then import again.",
+      "BOOK_IDENTITY_MISSING": "The app cannot tell whether this is the Money file this book was imported from. If it is, tick the box to confirm that, then import again.",
       "SOURCE_IDENTITY_MISSING": "The Money file could not be identified.",
       "SOURCE_TIME_MISSING": "The time the Money file was saved could not be read.",
       "SOURCE_TIME_FUTURE": "The Money file was saved later than the server's clock says it is now. Check the clocks, save the file in Money again, then import again.",
