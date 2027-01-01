@@ -178,12 +178,12 @@ using structure only (see `privacy-and-logging.md`).
   `lType` (0 necessary, 1 discretionary, 2 or 3 income). Staging keeps `kind` (income or expense), the
   parent link, `is_grouping` (below) and, since staging 17, the tax flag, the hidden flag, the expense type and the raw
   `lType`.
-- The tax flag, the expense type and the hidden flag, verified on sample-categories.mny (2027-01-01, issue 5) against
+- The tax flag, the expense type and the hidden flag, verified on the synthetic sample (2027-01-01, issue 5) against
   Money's category pages, and by changing them in Money:
   - `fTax` is "Include on Tax Reports". It is on both income and expense categories.
   - `lType` 0 is "Necessary" and 1 is "Discretionary" in "Mark as".
-  - An expense category can have no type: 21 of sample.mny's have `lType` -1. Money's page shows such a category
-    (Coffee) as "Necessary", and the row had 0 in the file saved afterwards, with only its timestamp changed besides.
+  - An expense category can have no type: 21 of the sample's have `lType` -1. Money's page shows such a category
+    (Coffee) as "Necessary", and had written 0 to the row in a copy saved after that page was open.
     Staging makes them `necessary`, counted.
   - Deleting a category nothing uses (Newspaper) keeps its row, with `fHidden` set.
 - Seen in the real file: 4 top-level rows with `lType = -1`, and `lType` 0 to 3 on every other row. Kinds are
