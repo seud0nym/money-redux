@@ -77,36 +77,38 @@ public record ImportStatus(
     }
   }
 
-  /** Whether this carries names of accounts, in its result or its removal. */
-  boolean namesAccounts() {
-    return (result != null && !result.appAccounts().isEmpty())
-        || (removal != null && !removal.appAccounts().isEmpty());
+  // Static: the OpenAPI description would take an instance method for a property of the status.
+
+  /** Whether the status carries names of accounts, in its result or its removal. */
+  static boolean namesAccounts(ImportStatus s) {
+    return (s.result != null && !s.result.appAccounts().isEmpty())
+        || (s.removal != null && !s.removal.appAccounts().isEmpty());
   }
 
-  /** This status with these names wherever it names accounts; an empty list takes them out. */
-  ImportStatus withAppAccounts(List<String> names) {
+  /** The status with these names wherever it names accounts; an empty list takes them out. */
+  static ImportStatus withAppAccounts(ImportStatus s, List<String> names) {
     return new ImportStatus(
-        runNumber,
-        state,
-        step,
-        reason,
-        mnyId,
-        result == null
+        s.runNumber,
+        s.state,
+        s.step,
+        s.reason,
+        s.mnyId,
+        s.result == null
             ? null
             : new Summary(
-                result.importRunId(),
-                result.reimport(),
-                result.identityAdopted(),
-                result.checksPassed(),
-                result.counts(),
-                result.replacedAppEdits(),
-                result.synced(),
+                s.result.importRunId(),
+                s.result.reimport(),
+                s.result.identityAdopted(),
+                s.result.checksPassed(),
+                s.result.counts(),
+                s.result.replacedAppEdits(),
+                s.result.synced(),
                 names,
-                result.moneyPassword()),
-        removal == null
+                s.result.moneyPassword()),
+        s.removal == null
             ? null
             : new AppRemoval(
-                removal.total(), removal.rows(), removal.unfinishedStatements(), names));
+                s.removal.total(), s.removal.rows(), s.removal.unfinishedStatements(), names));
   }
 
   static ImportStatus idle(long runNumber) {

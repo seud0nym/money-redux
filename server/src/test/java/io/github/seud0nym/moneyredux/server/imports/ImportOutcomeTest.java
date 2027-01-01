@@ -51,7 +51,7 @@ class ImportOutcomeTest {
               new ImportException(new AppRemoval(2, Map.of("txn", 2L), 0, List.of(ACCOUNT_NAME))));
       for (ImportStatus ended : List.of(done, refused)) {
         ImportService.Outcome kept = keptOf(bk, new ImportService.Outcome(ended, false));
-        assertEquals(ended.withAppAccounts(List.of()), kept.status());
+        assertEquals(ImportStatus.withAppAccounts(ended, List.of()), kept.status());
         assertEquals(true, kept.namedAccounts());
         try (ImportService next = service(bk)) {
           next.restore(kept);

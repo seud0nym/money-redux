@@ -168,7 +168,8 @@ public final class ImportService implements AutoCloseable {
     if (!ImportStatus.DONE.equals(status.state()) && !ImportStatus.FAILED.equals(status.state())) {
       return null;
     }
-    return new Outcome(status.withAppAccounts(List.of()), status.namesAccounts());
+    return new Outcome(
+        ImportStatus.withAppAccounts(status, List.of()), ImportStatus.namesAccounts(status));
   }
 
   /**
@@ -178,7 +179,7 @@ public final class ImportService implements AutoCloseable {
   public void restore(Outcome earlier) {
     ImportStatus restored =
         earlier.namedAccounts()
-            ? earlier.status().withAppAccounts(Reimport.appAccounts(book.dsl()))
+            ? ImportStatus.withAppAccounts(earlier.status(), Reimport.appAccounts(book.dsl()))
             : earlier.status();
     synchronized (this) {
       status = restored;
