@@ -15,6 +15,7 @@ import { DamagedBookPage } from './DamagedBookPage'
 import { PlainCopyLeftNotice } from './EncryptionSettings'
 import { NewBookPage } from './NewBookPage'
 import { NewPasswordPage } from './NewPasswordPage'
+import { ReopenPage } from './ReopenPage'
 import { SetupPage } from './SetupPage'
 import { StillUnlockedNotice } from './StillUnlockedNotice'
 import { UnlockPage } from './UnlockPage'
@@ -71,7 +72,8 @@ export function BookGate({
 
 /**
  * Shows the screen the book's state calls for (docs/schema-design.md D18.4, D18.9): setup when there
- * is no book, the unlock screen while it is locked, a restore while it is too damaged to open (D13),
+ * is no book, the unlock screen while it is locked (or, for a plain book that did not reopen, a
+ * retry), a restore while it is too damaged to open (D13),
  * and the app only once it is unlocked. When this
  * window's import made the book, its recovery key is confirmed first (D18.10); the token that claims
  * it is held in this component's state only. It holds the app's WebSocket in every state, so the
@@ -179,7 +181,7 @@ function ShownBook({ children, stillUnlocked }: { children: ReactNode; stillUnlo
           <WhichBook />
           <Stack gap="md">
             <PlainCopyLeftNotice />
-            <UnlockPage onRecovery={recoveryStarted} />
+            {data.encrypted ? <UnlockPage onRecovery={recoveryStarted} /> : <ReopenPage />}
           </Stack>
         </Frame>
       )
