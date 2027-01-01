@@ -12,6 +12,7 @@ import io.javalin.config.Key;
 import io.javalin.config.SizeUnit;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
+import io.javalin.http.HandlerType;
 import io.javalin.http.staticfiles.Location;
 import io.javalin.openapi.plugin.OpenApiPlugin;
 import io.javalin.websocket.WsContext;
@@ -513,7 +514,12 @@ public final class ServerApp {
             book.windows()
                 .beforeRequest(
                     c.attribute(BookHolder.BOOK_ATTR), c.attribute(BookHolder.IMPORTS_ATTR));
-            handler.handle(c);
+            if (c.method() == HandlerType.GET || c.method() == HandlerType.HEAD) {
+              handler.handle(c);
+            } else {
+              // Counted, so that a window that was not connected learns it missed a change.
+              book.windows().writing(() -> handler.handle(c));
+            }
           });
     };
   }

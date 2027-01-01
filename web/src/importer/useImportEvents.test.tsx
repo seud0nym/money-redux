@@ -297,6 +297,76 @@ describe('the window WebSocket', () => {
     ).toEqual([false, false])
   })
 
+  describe('after a reconnect', () => {
+    const keys = ['register', 'accounts', 'import', 'books']
+
+    const setup = () => {
+      const client = createQueryClient()
+      render(
+        <I18nextProvider i18n={createI18n('en')}>
+          <QueryClientProvider client={client}>
+            <Probe />
+          </QueryClientProvider>
+        </I18nextProvider>,
+      )
+      for (const key of keys) client.setQueryData([key], [])
+      return () => keys.filter((k) => client.getQueryState([k])?.isInvalidated)
+    }
+    const number = (socket: number, n: number) =>
+      act(() =>
+        FakeSocket.all[socket].onmessage?.({
+          data: JSON.stringify({ type: 'changeNumber', number: n }),
+        }),
+      )
+    /** Opens a socket, tells it the number, drops it and opens the next. */
+    const reconnect = async (before: number) => {
+      act(() => FakeSocket.all[0].onopen?.())
+      number(0, before)
+      act(() => FakeSocket.all[0].onclose?.())
+      await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
+      act(() => FakeSocket.all[1].onopen?.())
+    }
+
+    it('refetches everything when an import, or another change, was missed', async () => {
+      const invalidated = setup()
+      await reconnect(5)
+      number(1, 6)
+      expect(invalidated()).toEqual(keys)
+    })
+
+    it('refetches only what has no number when nothing was missed', async () => {
+      const invalidated = setup()
+      await reconnect(5)
+      number(1, 5)
+      expect(invalidated()).toEqual(['import', 'books'])
+    })
+
+    it('does not count a change heard while connected as missed', async () => {
+      const invalidated = setup()
+      act(() => FakeSocket.all[0].onopen?.())
+      number(0, 5)
+      number(0, 6)
+      act(() => FakeSocket.all[0].onclose?.())
+      await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
+      act(() => FakeSocket.all[1].onopen?.())
+      number(1, 6)
+      expect(invalidated()).toEqual(['import', 'books'])
+    })
+
+    it('refetches everything on a new day, when what is due has changed', async () => {
+      vi.setSystemTime(new Date(2025, 0, 1, 23, 59))
+      const invalidated = setup()
+      act(() => FakeSocket.all[0].onopen?.())
+      number(0, 5)
+      act(() => FakeSocket.all[0].onclose?.())
+      vi.setSystemTime(new Date(2025, 0, 2, 8, 0))
+      await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
+      act(() => FakeSocket.all[1].onopen?.())
+      number(1, 5)
+      expect(invalidated()).toEqual(keys)
+    })
+  })
+
   it('stops reconnecting when the window goes away', async () => {
     const view = mount()
     view.unmount()

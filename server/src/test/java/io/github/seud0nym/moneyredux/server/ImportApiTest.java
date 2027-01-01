@@ -545,6 +545,70 @@ class ImportApiTest {
   }
 
   @Test
+  void aWindowThatConnectsAfterAnImportIsGivenAHigherChangeNumber() throws Exception {
+    long before = numberOnConnect();
+    assertEquals(before, numberOnConnect(), "nothing changed in between");
+
+    assertEquals(202, postUpload().statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+
+    assertTrue(numberOnConnect() > before);
+  }
+
+  @Test
+  void aReadOrAFailedImportGivesNoNewChangeNumberAndAWriteDoes() throws Exception {
+    List<String> messages = new CopyOnWriteArrayList<>();
+    connect(messages);
+    await("the number", () -> !numbers(messages).isEmpty());
+    long before = numbers(messages).get(0);
+
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    assertEquals(202, postUpload().statusCode());
+    assertEquals("FAILED", awaitFinished().get("state").asText());
+    assertEquals(before, numberOnConnect());
+
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(URI.create(url("/api/payees")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"CANARY_PAYEE\"}"))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(201, r.statusCode(), r.body());
+
+    // The connected window is told too, so that it does not take this for a change it missed.
+    await("the new number", () -> numbers(messages).size() > 1);
+    long after = numbers(messages).get(1);
+    assertTrue(after > before);
+    assertEquals(after, numberOnConnect());
+  }
+
+  /** The change number a window is given as it connects. */
+  private long numberOnConnect() throws Exception {
+    List<String> messages = new CopyOnWriteArrayList<>();
+    connect(messages);
+    await("the number", () -> !numbers(messages).isEmpty());
+    return numbers(messages).get(0);
+  }
+
+  /** The change numbers among the messages, each of which holds nothing else. */
+  private List<Long> numbers(List<String> messages) {
+    List<Long> numbers = new ArrayList<>();
+    for (String m : messages) {
+      try {
+        JsonNode n = json.readTree(m);
+        if ("changeNumber".equals(n.get("type").asText())) {
+          assertEquals(2, n.size(), "the type and the number only");
+          numbers.add(n.required("number").asLong());
+        }
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+    return numbers;
+  }
+
+  @Test
   void everyConnectedSocketReceivesTheStatusMessages() throws Exception {
     List<String> a = new CopyOnWriteArrayList<>();
     List<String> b = new CopyOnWriteArrayList<>();

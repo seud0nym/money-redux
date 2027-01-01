@@ -239,6 +239,8 @@ const SOCKET_SESSION_ENDED = 4401
  * down when no window holds one. Reconnects with backoff after a drop or a silence, and stops on a 401
  * (a browser does not show a socket's handshake status, so a socket that never opened is followed by
  * a plain request to find out). A change to a security refetches the queries that show securities.
+ * After a reconnect it refetches every query only if the server's change number shows that the
+ * window missed a change.
  * It also listens for the import's progress: the import screen shows it, and when a run finishes
  * every query is refetched, so other open screens (accounts, registers) show the new data.
  *
@@ -256,6 +258,10 @@ export function useImportEvents(): boolean {
     let stopped = false
     const refused = markUnauthorizedLater()
     let wasConnected = false
+    // The last change number heard (`ChangeNumberMessage`), of which book, and on which day. A new
+    // day counts as a change: what is due, and today's balances, follow the date, and the bills
+    // entered automatically are entered only when the server is asked for something.
+    let known: { book: string | null | undefined; number: number; day: string } | undefined
     let attempt = 0
     let probe: AbortController | undefined
     let grace: ReturnType<typeof setTimeout> | undefined
@@ -278,6 +284,8 @@ export function useImportEvents(): boolean {
       // else it brings says that the book is still open. A window that shows the list of books has
       // none, and is told only that the server is there.
       let told = shownBook() === null
+      // Whether this socket replaces one that was open, and has yet to say what that one missed.
+      let catchingUp = wasConnected
       let current: WebSocket
       try {
         current = socket = new WebSocket(`${scheme}://${window.location.host}/api/ws${bookQuery()}`)
@@ -297,8 +305,12 @@ export function useImportEvents(): boolean {
         if (ended) return
         opened = true
         attempt = 0
-        // Messages sent while the socket was down are not replayed: refetch instead.
-        if (wasConnected) void client.invalidateQueries()
+        // Messages sent while the socket was down are not replayed. The change number says whether
+        // the book's data changed meanwhile; these two can change without it: an import that
+        // started or failed, and the list of books.
+        if (wasConnected) {
+          for (const key of [KEY, BOOKS_KEY]) void client.invalidateQueries({ queryKey: key })
+        }
         wasConnected = true
       }
       current.onmessage = (event) => {
@@ -325,6 +337,8 @@ export function useImportEvents(): boolean {
           passwordChanges?: number
           newBook?: boolean
           plainCopyLeft?: boolean
+          /** Of a change number message. */
+          number?: number
         }
         try {
           message = JSON.parse(String(event.data))
@@ -349,6 +363,18 @@ export function useImportEvents(): boolean {
           told = true
           heard()
           setOutOfReach(false)
+          return
+        }
+        if (message.type === 'changeNumber' && typeof message.number === 'number') {
+          const now = { book: shownBook(), number: message.number, day: new Date().toDateString() }
+          if (
+            catchingUp &&
+            (known?.book !== now.book || known?.number !== now.number || known?.day !== now.day)
+          ) {
+            void client.invalidateQueries()
+          }
+          catchingUp = false
+          known = now
           return
         }
         // Another window, or this one, changed a security: read what shows securities again.

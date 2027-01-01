@@ -1030,6 +1030,11 @@ nothing. `GET /api/bills`, entering and skipping bills, and the forecast read th
 - Each change is sent to every window on `/api/ws` while the book is open: `{"type":"change","entity":"schedule",
   "uid":"...","action":"created"|"updated"|"deleted"}` (`ChangeMessage`), also after a bill is entered or skipped. It
   names the row only.
+- Messages are not replayed, so each window is also told a number that counts the changes to the book's data:
+  `{"type":"changeNumber","number":n}` (`ChangeNumberMessage`), as it connects, when the book opens and after each
+  change. Every request that can change data counts, as do a finished import and an automatically entered bill. A
+  window that reconnects reads its data again only if the number differs from the last it heard, or the day does. The
+  number starts at the time the server first served the book, so it is higher after a restart.
 
 ## Web UI
 
