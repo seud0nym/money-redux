@@ -11,8 +11,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Optional;
@@ -89,36 +92,52 @@ public final class InstanceLock implements AutoCloseable {
 
   /**
    * Never through a link: in a folder that others may write to ({@code allow-shared-data-dir}) one
-   * could lead to any file of the app's user, which taking the lock would empty.
+   * could lead to any file of the app's user, which taking the lock would empty. Nothing but a
+   * regular file is accepted.
    */
   private static FileChannel open(Path file) throws IOException {
-    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-      FileAttribute<?> ownerOnly =
-          PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
-      FileChannel channel =
-          FileChannel.open(
-              file,
-              Set.of(
-                  StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS),
-              ownerOnly);
-      // A file left by an older run keeps its permissions: set them again.
-      restrict(channel, file);
-      return channel;
-    }
-    // Windows: an owner-only ACL, set before anything secret is written.
-    FileChannel channel =
-        FileChannel.open(
-            file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-    restrict(channel, file);
-    return channel;
-  }
-
-  private static void restrict(FileChannel channel, Path file) throws IOException {
+    requireRegularFileOrNothing(file);
+    FileChannel channel = openWithoutWaiting(file);
     try {
-      OwnerOnly.restrict(file);
+      // Again: someone else could have put something there between the check and the open.
+      requireRegularFileOrNothing(file);
+      // A file left by an older run keeps its permissions: set them again. On Windows this is the
+      // owner-only ACL, set before anything secret is written.
+      OwnerOnly.restrictFileNoFollow(file);
     } catch (IOException | RuntimeException e) {
       channel.close();
       throw e;
+    }
+    return channel;
+  }
+
+  /**
+   * Opens for reading as well as writing, though the channel only writes: a pipe opened for writing
+   * alone waits for a reader for ever.
+   */
+  static FileChannel openWithoutWaiting(Path file) throws IOException {
+    Set<OpenOption> options =
+        Set.of(
+            StandardOpenOption.CREATE,
+            StandardOpenOption.READ,
+            StandardOpenOption.WRITE,
+            LinkOption.NOFOLLOW_LINKS);
+    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+      FileAttribute<?> ownerOnly =
+          PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+      return FileChannel.open(file, options, ownerOnly);
+    }
+    return FileChannel.open(file, options);
+  }
+
+  private static void requireRegularFileOrNothing(Path file) throws IOException {
+    try {
+      if (!Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
+          .isRegularFile()) {
+        throw new IOException();
+      }
+    } catch (NoSuchFileException _) {
+      // Opening it creates it.
     }
   }
 

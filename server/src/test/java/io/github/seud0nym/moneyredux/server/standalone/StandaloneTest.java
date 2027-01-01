@@ -30,11 +30,15 @@ import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -46,6 +50,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
@@ -1225,5 +1230,62 @@ class StandaloneTest {
     assertFalse(logged.contains(token), "token leaked");
     assertFalse(logged.contains(code1), "launch code leaked");
     assertFalse(logged.contains(code2), "launch code leaked");
+  }
+
+  /** Where the lock file goes, in a data folder that has a canary in its name. */
+  private Path lockName() throws IOException {
+    return config().dataDir().resolve(InstanceLock.FILE_NAME);
+  }
+
+  private void assertLockRefused() throws IOException {
+    Probe p = new Probe();
+    Config config = config();
+    StandaloneException e = assertThrows(StandaloneException.class, () -> launch(config, p.opener));
+    assertEquals(StandaloneException.Reason.LOCK_FAILED, e.reason());
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("standalone.failed"));
+    assertFalse(logged.contains("CANARY"), logged);
+    assertTrue(p.urls.isEmpty());
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void aLinkToAFileAtTheLockFileStopsTheLaunchAndLeavesTheTargetAlone() throws Exception {
+    Path target = Files.writeString(tmp.resolve("CANARY_TARGET_75a1"), "CANARY_CONTENT_75a1");
+    Set<PosixFilePermission> shared = PosixFilePermissions.fromString("rw-r--r--");
+    Files.setPosixFilePermissions(target, shared);
+    Files.createSymbolicLink(lockName(), target);
+    assertLockRefused();
+    assertEquals("CANARY_CONTENT_75a1", Files.readString(target));
+    assertEquals(shared, Files.getPosixFilePermissions(target));
+    assertTrue(Files.isSymbolicLink(lockName()));
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void aDanglingLinkAtTheLockFileStopsTheLaunchAndMakesNoTarget() throws Exception {
+    Path target = tmp.resolve("CANARY_TARGET_75a2");
+    Files.createSymbolicLink(lockName(), target);
+    assertLockRefused();
+    assertFalse(Files.exists(target, LinkOption.NOFOLLOW_LINKS));
+    assertTrue(Files.isSymbolicLink(lockName()));
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void aFolderAtTheLockFileStopsTheLaunchAndIsLeftAlone() throws Exception {
+    Path folder = Files.createDirectory(lockName());
+    Set<PosixFilePermission> shared = PosixFilePermissions.fromString("rwxr-xr-x");
+    Files.setPosixFilePermissions(folder, shared);
+    assertLockRefused();
+    assertEquals(shared, Files.getPosixFilePermissions(folder));
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  @Timeout(30)
+  void aPipeAtTheLockFileStopsTheLaunchWithoutWaitingForAReader() throws Exception {
+    assertEquals(0, new ProcessBuilder("mkfifo", lockName().toString()).start().waitFor());
+    assertLockRefused();
   }
 }
