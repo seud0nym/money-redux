@@ -100,7 +100,7 @@ function Removal({
 }
 
 /**
- * The runs whose offer to encrypt was turned down in this window, by book and run: the same run can
+ * The runs whose offer to encrypt was turned down in this window, by book, restores of it and run: the same run can
  * be read again as a new object, after the server was out of reach.
  */
 const declined = new Set<string>()
@@ -113,7 +113,8 @@ function EncryptOffer({ result }: { result: NonNullable<ImportStatus['result']> 
   const { t } = useTranslation()
   const book = useKnownBookState()
   const blocked = useSecretsBlocked()
-  const run = `${shownBook()}/${result.importRunId}`
+  // A restore can bring back an older book, whose next import reuses a run id.
+  const run = `${shownBook()}/${book?.replacements ?? 0}/${result.importRunId}`
   const [choice, setChoice] = useState<{ run: string; now: 'accepted' | 'declined' } | null>(null)
   const now = choice?.run === run ? choice.now : declined.has(run) ? 'declined' : null
   if (!result.moneyPassword || blocked || book?.encrypted !== false || now === 'declined') {

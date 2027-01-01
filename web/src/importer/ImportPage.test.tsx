@@ -424,6 +424,15 @@ describe('ImportPage', () => {
       expect(post).not.toHaveBeenCalled()
     })
 
+    it('is made again for a run of the same number after a restore', async () => {
+      info(done(true, 8))
+      const page = renderPage(false, client({ encrypted: false }))
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Not now' }))
+      page.unmount()
+      renderPage(false, client({ encrypted: false, replacements: 1 }))
+      expect(await screen.findByText(title)).toBeInTheDocument()
+    })
+
     it('asks for the password again, and shows the recovery key before it encrypts', async () => {
       info(done(true))
       post.mockResolvedValueOnce({ data: { recoveryKey: 'CANARY-AAAA-BBBB-CCCC' } })
