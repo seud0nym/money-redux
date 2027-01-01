@@ -478,6 +478,21 @@ class SyntheticSampleTest {
           strings(c, "SELECT id FROM category WHERE is_grouping = 0 AND parent_id IS NULL"),
           "every other category is under one of them");
 
+      // Category settings (issue 5): CAT.fTax, fHidden and lType.
+      assertEquals(
+          List.of(
+              "Charitable Donations|1|discretionary|1",
+              "Childcare|1|necessary|0",
+              "Dining Out|0|discretionary|1",
+              "Employee Shares|1||3",
+              "Gross Pay|1||2"),
+          strings(
+              c,
+              "SELECT name || '|' || is_tax_related || '|' || COALESCE(expense_type, '') || '|'"
+                  + " || src_ltype FROM category WHERE name IN ('Charitable Donations',"
+                  + " 'Childcare', 'Dining Out', 'Employee Shares', 'Gross Pay') ORDER BY name"),
+          "tax flag and expense type");
+
       // Each loan's payment schedule names the loan on its principal line, and only there: no
       // schedule is worked out from a loan without one.
       assertEquals(

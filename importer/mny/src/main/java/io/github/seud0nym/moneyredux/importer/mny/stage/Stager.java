@@ -71,8 +71,9 @@ public final class Stager {
           "/schema/0013_schedule_line_transfer.sql",
           "/schema/0014_auto_enter_days.sql",
           "/schema/0015_account_numbers.sql",
-          "/schema/0016_full_account_numbers.sql");
-  static final String SCHEMA_VERSION = "16";
+          "/schema/0016_full_account_numbers.sql",
+          "/schema/0017_category_flags.sql");
+  static final String SCHEMA_VERSION = "17";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -105,7 +106,8 @@ public final class Stager {
             need("hcatParent", INT),
             need("szFull", TEXT),
             need("lType", INT),
-            need("fHidden", BOOL)));
+            need("fHidden", BOOL),
+            need("fTax", BOOL)));
     m.put(
         "PAY",
         List.of(
@@ -900,7 +902,7 @@ public final class Stager {
             }
             try (ResultSet rs =
                 st.executeQuery(
-                    "SELECT hcat, hcatParent, szFull, lType, fHidden, "
+                    "SELECT hcat, hcatParent, szFull, lType, fHidden, fTax, "
                         + (catHasHct ? "hct" : "NULL")
                         + " FROM CAT")) {
               while (rs.next()) {
@@ -911,7 +913,8 @@ public final class Stager {
                         rs.getString(3),
                         RawReader.getLong(rs, 4),
                         rs.getInt(5) != 0,
-                        RawReader.getLong(rs, 6)));
+                        rs.getInt(6) != 0,
+                        RawReader.getLong(rs, 7)));
               }
             }
             try (ResultSet rs =
@@ -1326,7 +1329,8 @@ public final class Stager {
     }
     try (PreparedStatement ps =
         conn.prepareStatement(
-            "INSERT INTO category (id, parent_id, name, kind, is_grouping) VALUES (?, ?, ?, ?, ?)")) {
+            "INSERT INTO category (id, parent_id, name, kind, is_grouping, is_tax_related, is_hidden,"
+                + " expense_type, src_ltype) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
       for (Categories.Category c : t.categories().categories()) {
         ps.setLong(1, c.id());
         if (c.parentId() == null) {
@@ -1337,6 +1341,10 @@ public final class Stager {
         ps.setString(3, c.name());
         ps.setString(4, c.kind().sql());
         ps.setInt(5, c.grouping() ? 1 : 0);
+        ps.setInt(6, c.taxRelated() ? 1 : 0);
+        ps.setInt(7, c.hidden() ? 1 : 0);
+        setText(ps, 8, c.expenseType() == null ? null : c.expenseType().sql());
+        setLong(ps, 9, c.srcType());
         ps.addBatch();
       }
       ps.executeBatch();

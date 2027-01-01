@@ -3002,7 +3002,7 @@ The other rules:
 
 ## 6. Staging to app mapping
 
-Staging version 14. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 17. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
 stops the `ImportException.Reason` constants. Into a book that already has a Money import it re-imports instead (D15). A first import refuses a book that already has a ledger
@@ -3014,7 +3014,7 @@ book whose base currency has other than two decimal places.
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 13; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
+| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 17; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
 | `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's `account_kind_default` (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card, but 0 for a bank or cash account linked to an investment account, whichever of the two holds the link (3.2) |
 | `account.is_paid_in_full`, `statement_day` (staging 11) | `account.payment_rule` `statement_balance` with `statement_day` (D20) | only for a card paid in full whose closing day is known (counted): the rule needs the day. An open card paid in full without one is counted and keeps the amount on its bill, until the user sets both the day and the rule on the card. A card not paid in full gets neither. Set after the next-bill check (6.2), which compares with Money's amounts; the bill keeps its own amount and `amount_method`. `last_statement_on`, `src_cpm` not stored |
@@ -3083,7 +3083,7 @@ archive has the data) or stays empty:
 | `account.currency_code`, `security.currency_code`, `exchange_rate` | `CRNC`, `CRNC_EXCHG`, `ACCT`/`SEC` currency | every account in the base currency |
 | `institution.website`, `phone`, `contact_name` | `FI.haddr` into `ADDR` (unverified: empty in the sample) | empty |
 | `account_number_last4`, `account_number_secret` | `ACCT.mNum`, scrambled with one key per file (D11a) | last four since staging 15, with the marker account (D11a, #13); the full number since staging 16, only on opt-in (D11) |
-| `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
+| `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden`, in staging since 17 (#5) | the import does not use them yet (#734): not tax-related, no expense type, hidden categories shown |
 | `txn.schedule_id`, `schedule_occurrence_on` where staging has no occurrence date | `TRN.iinst` (negative, or no date the rule gives) | that payment not linked (counted); imported since staging 9 (#6, #106) otherwise |
 | `schedule_exception` | per-occurrence `BILL` rows: not yet told apart from series edits; staging 9 counts them (#6) | none (Money's next date is still right) |
 | `investment_txn.category_id`, classifications on investment rows | `TRN` | default role categories |

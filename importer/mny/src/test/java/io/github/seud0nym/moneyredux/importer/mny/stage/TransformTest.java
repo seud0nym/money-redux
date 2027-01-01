@@ -147,6 +147,33 @@ class TransformTest {
   }
 
   @Test
+  void expenseTypeComesOnlyFromTheCategorysOwnType() {
+    var r =
+        Categories.transform(
+            List.of(
+                cat(1, null, "Necessary", 0L),
+                cat(2, 1L, "Discretionary", 1L),
+                cat(3, 1L, "No type, kind from its parent", -1L),
+                cat(4, 1L, "Null type", null),
+                cat(5, null, "Income", 2L),
+                cat(6, 5L, "Other income", 3L),
+                cat(7, 1L, "Unknown type", 7L)));
+    Map<Long, String> types = new java.util.TreeMap<>();
+    r.categories()
+        .forEach(c -> types.put(c.id(), c.srcType() + " " + c.kind() + " " + c.expenseType()));
+    assertEquals(
+        Map.of(
+            1L, "0 EXPENSE NECESSARY",
+            2L, "1 EXPENSE DISCRETIONARY",
+            3L, "-1 EXPENSE null",
+            4L, "null EXPENSE null",
+            5L, "2 INCOME null",
+            6L, "3 INCOME null",
+            7L, "7 EXPENSE null"),
+        types);
+  }
+
+  @Test
   void sameNameUnderDifferentParentsIsFine() {
     var r =
         Categories.transform(

@@ -610,22 +610,25 @@ public final class SyntheticMoney {
               .addColumn(new ColumnBuilder("fHidden", DataType.BOOLEAN))
               .addColumn(new ColumnBuilder("lType", DataType.LONG))
               .addColumn(new ColumnBuilder("hct", DataType.LONG))
+              .addColumn(new ColumnBuilder("fTax", DataType.BOOLEAN))
               .toTable(db);
-      // hcat, parent, level, name, hidden, type
-      cat.addRow(1, null, 0, CAT_INCOME, false, 2, null); // income root
-      cat.addRow(2, -1, 0, CAT_EXPENSE, false, 0, null); // expense root
-      cat.addRow(3, 2, 1, CAT_EXPENSE + " : " + CAT_FOOD, false, 1, null); // full-path name
-      cat.addRow(4, 3, 2, CAT_FOOD + "_SUB", true, null, null); // hidden, type from parent
-      cat.addRow(5, 1, 1, CAT_INCOME + "_SALARY", false, 3, null);
-      cat.addRow(6, 2, 1, CAT_FOOD.toLowerCase(), false, 0, null); // sibling name clash with 3
-      cat.addRow(7, 999, 1, CAT_EXPENSE + "_ORPHAN", false, 0, null); // dangling parent
-      cat.addRow(8, 1, 1, CAT_INCOME + "_ODD", false, 0, null); // differs from parent
-      cat.addRow(9, 10, 1, CAT_EXPENSE + "_LOOP_A", false, 0, null); // cycle 9 <-> 10
-      cat.addRow(10, 9, 1, CAT_EXPENSE + "_LOOP_B", false, 0, null);
-      cat.addRow(11, 2, 1, "  ", false, 0, null); // blank name
-      cat.addRow(12, null, 0, CLASS_VALUE_A, false, -1, 1); // classification values of CT 1
-      cat.addRow(13, null, 0, CLASS_VALUE_B, false, -1, 1);
-      cat.addRow(14, null, 0, CLASS_VALUE_A + "_NOCT", false, -1, null); // classification unknown
+      // hcat, parent, level, name, hidden, type, classification, tax-related
+      cat.addRow(1, null, 0, CAT_INCOME, false, 2, null, false); // income root
+      cat.addRow(2, -1, 0, CAT_EXPENSE, false, 0, null, false); // expense root
+      cat.addRow(3, 2, 1, CAT_EXPENSE + " : " + CAT_FOOD, false, 1, null, true); // full-path name
+      cat.addRow(4, 3, 2, CAT_FOOD + "_SUB", true, null, null, true); // hidden, type from parent
+      cat.addRow(5, 1, 1, CAT_INCOME + "_SALARY", false, 3, null, true);
+      cat.addRow(
+          6, 2, 1, CAT_FOOD.toLowerCase(), false, 0, null, false); // sibling name clash with 3
+      cat.addRow(7, 999, 1, CAT_EXPENSE + "_ORPHAN", false, 0, null, false); // dangling parent
+      cat.addRow(8, 1, 1, CAT_INCOME + "_ODD", false, 0, null, false); // differs from parent
+      cat.addRow(9, 10, 1, CAT_EXPENSE + "_LOOP_A", false, 0, null, false); // cycle 9 <-> 10
+      cat.addRow(10, 9, 1, CAT_EXPENSE + "_LOOP_B", false, 0, null, false);
+      cat.addRow(11, 2, 1, "  ", false, 0, null, false); // blank name
+      cat.addRow(12, null, 0, CLASS_VALUE_A, false, -1, 1, false); // classification values of CT 1
+      cat.addRow(13, null, 0, CLASS_VALUE_B, false, -1, 1, false);
+      cat.addRow(
+          14, null, 0, CLASS_VALUE_A + "_NOCT", false, -1, null, false); // classification unknown
 
       Table ct =
           new TableBuilder("CT")

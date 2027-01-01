@@ -175,7 +175,13 @@ using structure only (see `privacy-and-logging.md`).
 ## Categories (`CAT`, `CT`)
 
 - `hcat`, `hcatParent`, `nLevel` (0 to 2), `hct` (classification), `szFull` (full path), `fHidden`, `fTax`,
-  `lType` (0 necessary, 1 discretionary, 2 or 3 income). Staging keeps only `kind` (income or expense), the parent link and `is_grouping` (below).
+  `lType` (0 necessary, 1 discretionary, 2 or 3 income). Staging keeps `kind` (income or expense), the
+  parent link, `is_grouping` (below) and, since staging 17, the tax flag, the hidden flag, the expense type and the raw
+  `lType`.
+- On the synthetic sample (2027-01-01, issue 5) `fTax` is set on 36 categories, both income and expense, and `lType` 1
+  is on 25 such as Dining Out and Charitable Donations. 21 expense categories below the headings have `lType` -1, so a
+  category can have no type; what Money shows for one is **(unverified)**. No category there is hidden. That the codes
+  match what Money's own category list shows is **(unverified)**.
 - Seen in the real file: 4 top-level rows with `lType = -1`, and `lType` 0 to 3 on every other row. Kinds are
   consistent from parent to child. Two of the four are the income and expense grouping rows. The other two have no
   children and are Money **classifications** (the user confirmed): extra tags alongside the category, referenced from

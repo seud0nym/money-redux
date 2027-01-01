@@ -121,6 +121,7 @@ comparison with Money.
 | `category` | One row per `CAT` row, hidden ones included. The parent comes from `hcatParent`: dangling parents are made top level, and a cycle is broken at its lowest id. The name is the leaf: if `szFull` starts with the parent's name followed by `:` or spaces, the prefix is removed. Sibling duplicates get ` (2)`, and so do duplicates of one kind among the categories at the top level and directly under Money's headings. |
 | `category.is_grouping` | Schema `0012_category_grouping.sql`: 1 for Money's two headings, INCOME and EXPENSE: no parent and `lType` -1, and not a classification value. Counted (`CATEGORY_GROUPING`, 2 on a Money file). |
 | `category.kind` | `lType` 0 or 1 is expense, 2 or 3 is income **(unverified)**. Otherwise the parent's kind is used; at top level, the kind all its typed children agree on, else expense. A count per code and depth is logged as `stage.category_type`. |
+| `category` settings | Schema `0017_category_flags.sql`: `is_tax_related` from `fTax`, `is_hidden` from `fHidden` (counted, `HIDDEN_KEPT`), `expense_type` from the category's own `lType` (0 `necessary`, 1 `discretionary`, anything else none) and the raw code in `src_ltype`. |
 | `payee` | One row per `PAY` row. The name is trimmed; blank becomes `Payee <hpay>`. Duplicate names are kept. |
 | `meta` | `schema_version`, `extractor_version`, `extracted_at`, `source_size_bytes`, `source_mtime`, `source_identity` (from `_raw_meta`). |
 

@@ -26,8 +26,29 @@ public final class Categories {
     }
   }
 
+  /** Money's two types of expense category. */
+  public enum ExpenseType {
+    NECESSARY,
+    DISCRETIONARY;
+
+    public String sql() {
+      return name().toLowerCase(java.util.Locale.ROOT);
+    }
+  }
+
   /** One CAT row, as read from the raw archive. */
-  public record Row(long hcat, Long parent, String name, Long lType, boolean hidden, Long hct) {
+  public record Row(
+      long hcat,
+      Long parent,
+      String name,
+      Long lType,
+      boolean hidden,
+      boolean taxRelated,
+      Long hct) {
+    public Row(long hcat, Long parent, String name, Long lType, boolean hidden, Long hct) {
+      this(hcat, parent, name, lType, hidden, false, hct);
+    }
+
     public Row(long hcat, Long parent, String name, Long lType, boolean hidden) {
       this(hcat, parent, name, lType, hidden, null);
     }
@@ -46,7 +67,8 @@ public final class Categories {
 
   /**
    * One staging category. {@code depth} is 0 for top level. {@code grouping}: one of Money's two
-   * headings, INCOME and EXPENSE, which every category is under.
+   * headings, INCOME and EXPENSE, which every category is under. {@code expenseType} is null for
+   * income, and for an expense Money gives no type. {@code srcType} is CAT.lType as stored.
    */
   public record Category(
       long id,
@@ -56,6 +78,9 @@ public final class Categories {
       int depth,
       boolean hidden,
       boolean grouping,
+      boolean taxRelated,
+      ExpenseType expenseType,
+      Long srcType,
       List<Adjustment> notes) {}
 
   /** Count of categories with one raw lType code (-1 for null) at one depth. */
@@ -92,8 +117,22 @@ public final class Categories {
   }
 
   /**
+   * The expense type in {@code CAT.lType}: 0 necessary, 1 discretionary. Null for anything else.
+   */
+  static ExpenseType expenseTypeOf(Long lType) {
+    if (lType == null) {
+      return null;
+    }
+    return switch (lType.intValue()) {
+      case 0 -> ExpenseType.NECESSARY;
+      case 1 -> ExpenseType.DISCRETIONARY;
+      default -> null;
+    };
+  }
+
+  /**
    * Whether a category is one of Money's two headings: no parent and {@code CAT.lType} -1. Every
-   * other category is under one of them, with a type of 0 to 3 (verified on the synthetic sample).
+   * other category is under one of them, with or without a type (verified on the synthetic sample).
    * Classification values look the same, so they must be told apart first.
    */
   private static boolean isGrouping(Row r) {
@@ -302,6 +341,9 @@ public final class Categories {
               depth.get(r.hcat()),
               r.hidden(),
               grouping,
+              r.taxRelated(),
+              expenseTypeOf(r.lType()),
+              r.lType(),
               List.copyOf(n)));
     }
     return new Result(out, classValues, rows.size(), tally, typeCounts);

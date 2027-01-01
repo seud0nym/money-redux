@@ -34,7 +34,7 @@ import org.jooq.DSLContext;
 public final class MnyImport {
 
   /** The staging schema version this build reads. */
-  public static final int STAGING_VERSION = 16;
+  public static final int STAGING_VERSION = 17;
 
   /**
    * Staging holds every amount in hundredths, so the book's base currency must have two decimal
