@@ -39,6 +39,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -342,6 +343,69 @@ class BookRekeyApiTest {
         finish("/api/book/encrypt", lastGroup(recovery).toLowerCase(Locale.ROOT)),
         "UNLOCKED",
         true);
+  }
+
+  /**
+   * A plain book that does not reopen after a failed encrypt (#313): the file is moved aside once
+   * the book has closed, so neither the re-key nor the reopen finds it.
+   *
+   * @return where the book was moved to
+   */
+  private Path failToReopenPlainBook(String name) throws Exception {
+    start(plainBook(name));
+    Path aside = bookFile.resolveSibling(name + ".aside");
+    AtomicBoolean moved = new AtomicBoolean();
+    holder.onChange(
+        status -> {
+          if (status.state() == BookState.REKEYING && moved.compareAndSet(false, true)) {
+            assertDoesNotThrow(() -> Files.move(bookFile, aside));
+          }
+        });
+    String recovery = shown(beginEncrypt());
+    assertError(finish("/api/book/encrypt", lastGroup(recovery)), 500, "INTERNAL_ERROR");
+    assertState(get("/api/book/state"), "LOCKED", false);
+    return aside;
+  }
+
+  @Test
+  void aPlainBookThatDidNotReopenIsOpenedAgainWithoutASecret() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path aside = failToReopenPlainBook("reopen.sqlite");
+
+    // Still not there: the book stays as it was, and no file is made in its place.
+    assertError(post("/api/book/reopen", null), 500, "INTERNAL_ERROR");
+    assertState(get("/api/book/state"), "LOCKED", false);
+    assertFalse(Files.exists(bookFile));
+
+    Files.move(aside, bookFile);
+    assertState(post("/api/book/reopen", null), "UNLOCKED", false);
+    assertState(post("/api/book/reopen", null), "UNLOCKED", false);
+    assertNothingLogged();
+  }
+
+  @Test
+  void aPlainBookFoundDamagedOnReopenOffersARestore() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    failToReopenPlainBook("ruined.sqlite");
+    Files.writeString(bookFile, "no database at all");
+
+    assertError(post("/api/book/reopen", null), 423, "BOOK_DAMAGED");
+    assertState(get("/api/book/state"), "DAMAGED", false);
+    assertError(post("/api/book/reopen", null), 423, "BOOK_DAMAGED");
+    assertNothingLogged();
+  }
+
+  @Test
+  void anEncryptedBookIsNotReopenedWithoutItsPassword() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    start(plainBook("credentials.sqlite"));
+    String recovery = shown(beginEncrypt());
+    assertState(finish("/api/book/encrypt", lastGroup(recovery)), "UNLOCKED", true);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+
+    assertError(post("/api/book/reopen", null), 423, "BOOK_LOCKED");
+    assertState(get("/api/book/state"), "LOCKED", true);
+    assertNothingLogged();
   }
 
   @Test

@@ -810,6 +810,57 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
+   * Opens a plain book that did not reopen after a re-key or a restore: it is {@code LOCKED} with
+   * nothing to unlock it with. As at a start, one that now shows it is damaged becomes {@code
+   * DAMAGED}. Already unlocked: nothing changes.
+   *
+   * @throws ApiException 409 {@code NO_BOOK}, 423 {@code BOOK_LOCKED} for an encrypted book (which
+   *     is unlocked instead) or while re-keying, or {@code BOOK_DAMAGED} or {@code BOOK_CLOSED},
+   *     500 {@code INTERNAL_ERROR} if it still does not open
+   */
+  BookStatus reopenPlain() {
+    if (state == BookState.REKEYING) {
+      throw locked();
+    }
+    attempts.lock();
+    try {
+      switch (state) {
+        case UNLOCKED -> {
+          return status();
+        }
+        case NO_BOOK -> throw conflict(ErrorCode.NO_BOOK);
+        case REKEYING -> throw locked();
+        case DAMAGED -> throw damaged();
+        case CLOSED -> throw notOpen();
+        case LOCKED -> {}
+      }
+      if (encrypted) {
+        throw locked();
+      }
+      if (!Rekey.settleKept(file, log)) {
+        throw internal();
+      }
+      // A plain book needs no key file, so it opens even if this cannot finish.
+      finishPendingKeyFile();
+      Book opened;
+      try {
+        opened = Book.open(file, log);
+      } catch (BookException e) {
+        // Logged by Book with its reason.
+        if (Book.damaged(file, e)) {
+          becomeDamaged();
+          throw damaged();
+        }
+        throw internal();
+      }
+      publish(opened, false);
+      return status();
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
    * At start, in server mode: unlocks a locked book with its own machine key, if that is among the
    * server's (D18.5). If none opens it, the book stays locked, the reason is logged once ({@code
    * book.unlock_failed}, by {@link BookUnlock}, or {@code book.failed} by the book), and browser
@@ -3210,8 +3261,8 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * After a book that did not open: show the unlock screen. A plain book that did not reopen after
-   * a failed re-key is opened by the next start.
+   * After a book that did not open: an encrypted one waits on the unlock screen, and a plain one to
+   * be opened again ({@link #reopenPlain}).
    */
   private void becomeLocked(boolean isEncrypted) {
     rw.writeLock().lock();
@@ -3221,6 +3272,20 @@ public final class BookHolder implements AutoCloseable {
       }
       enter(BookState.LOCKED);
       encrypted = isEncrypted;
+    } finally {
+      rw.writeLock().unlock();
+    }
+    notifyListeners(status());
+  }
+
+  /** Under attempts: a locked plain book showed that it is damaged. */
+  private void becomeDamaged() {
+    rw.writeLock().lock();
+    try {
+      if (closed) {
+        return;
+      }
+      enter(BookState.DAMAGED);
     } finally {
       rw.writeLock().unlock();
     }

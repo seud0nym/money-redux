@@ -1272,6 +1272,13 @@
       "untouched": "The file is still where it was, and the app has deleted nothing in it.",
       "restoreIntro": "If you have a backup, you can restore it in place of this file. The file is then set aside, not deleted. If the app is set to open the wrong file, close the app or stop the server, and correct the setting instead."
     },
+    "reopen": {
+      "title": "Your book did not open",
+      "intro": "It is not encrypted, so there is no password to type. Try opening it again.",
+      "submit": "Try again",
+      "stillNot": "If it still does not open, restart money-redux.",
+      "restoreIntro": "If you have a backup, you can restore it in place of this book. The book is set aside, not deleted."
+    },
     "unlock": {
       "title": "Unlock your book",
       "intro": "Your book is encrypted. Enter its password to open it.",

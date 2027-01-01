@@ -1989,6 +1989,10 @@ How it is used:
   but does not open the book. While locked, the server serves the static UI and only `GET /api/book/state`,
   `POST /api/book/unlock` and the setup endpoints (D18.9). Every other route answers 423
   `BOOK_LOCKED`. The standalone guard (token cookie, `Host`) applies as now.
+- **A plain book that did not reopen** after a re-key or a restore is `LOCKED` with nothing to unlock it with (issue
+  #313). The window offers to open it again (`POST /api/book/reopen`, which takes no secret and refuses an encrypted
+  book) or to restore a backup in its place, and never asks for a password. One that then shows it is damaged becomes
+  `DAMAGED`, as at a start (D13).
 - **The WebSocket still connects while locked**, with the same guards, because the window tracker counts windows
   by their socket (Standalone lifetime): a user slow to type the password must not have the server stop under the
   unlock screen. While locked, the socket carries only state changes (`LOCKED`, `UNLOCKED`, `REKEYING`), never book

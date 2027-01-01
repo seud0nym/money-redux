@@ -46,6 +46,7 @@ final class BookHandler {
   static final String STATE_PATH = "/api/book/state";
   static final String UNLOCK_PATH = "/api/book/unlock";
   static final String LOCK_PATH = "/api/book/lock";
+  static final String REOPEN_PATH = "/api/book/reopen";
   static final String SETUP_KEY_PATH = "/api/book/setup/key";
   static final String SETUP_ENCRYPTED_PATH = "/api/book/setup/encrypted";
   static final String SETUP_PLAIN_PATH = "/api/book/setup/plain";
@@ -98,6 +99,7 @@ final class BookHandler {
     cfg.routes.get(STATE_PATH, route(BookHandler::state));
     cfg.routes.post(UNLOCK_PATH, route(BookHandler::unlock));
     cfg.routes.post(LOCK_PATH, route(BookHandler::lock));
+    cfg.routes.post(REOPEN_PATH, route(BookHandler::reopen));
     cfg.routes.post(SETUP_KEY_PATH, route(BookHandler::setupKey));
     cfg.routes.post(SETUP_ENCRYPTED_PATH, route(BookHandler::setupEncrypted));
     cfg.routes.post(SETUP_PLAIN_PATH, route(BookHandler::setupPlain));
@@ -353,6 +355,36 @@ final class BookHandler {
       }
       ctx.json(status);
     }
+  }
+
+  @OpenApi(
+      path = REOPEN_PATH,
+      methods = HttpMethod.POST,
+      operationId = "reopenBook",
+      summary = "Open a plain book that did not reopen after a change",
+      description =
+          "For a book that is LOCKED and not encrypted: nothing unlocks it, so it is only opened"
+              + " again. Already unlocked: answers the state. Errors: 409 NO_BOOK, 423 BOOK_LOCKED"
+              + " (encrypted: unlock it instead), BOOK_DAMAGED or BOOK_CLOSED, 500 INTERNAL_ERROR"
+              + " (it still does not open).",
+      tags = {"Book"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void reopen(Context ctx) {
+    noStore(ctx);
+    ctx.json(holder(ctx).reopenPlain());
   }
 
   @OpenApi(

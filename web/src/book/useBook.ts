@@ -523,6 +523,20 @@ export function useGiveUpBook() {
   })
 }
 
+/** Opens again a plain book that did not reopen: it has no password to unlock it with. */
+export function useReopen() {
+  const client = useQueryClient()
+  return useStateChange(
+    async () => {
+      const { data, error } = await api.POST('/api/book/reopen')
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    // Such as one found damaged, which the socket may not have told yet.
+    { onError: () => client.invalidateQueries({ queryKey: BOOK_STATE_KEY }) },
+  )
+}
+
 /**
  * Where the book stands: which screen the window shows. Kept current by the WebSocket; fetched
  * again when a book route answers 423, which drops the book data as the socket would.
