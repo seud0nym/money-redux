@@ -38,6 +38,8 @@ export interface ClassificationFieldsProps {
   pathSeparator: string
   /** The split line the fields are for, which names them. */
   line?: number
+  /** Read only for now, as while saving: each field stays the picker it was, with its focus. */
+  readOnly?: boolean
   /** Without it the fields are read only. */
   onChange?: (classificationUid: string, value: ClassValue | undefined) => void
   /** Told when the dialog creating a value opens and closes. */
@@ -51,6 +53,7 @@ export function ClassificationFields({
   inherited,
   pathSeparator,
   line,
+  readOnly,
   onChange,
   onCreating,
 }: ClassificationFieldsProps) {
@@ -72,6 +75,7 @@ export function ClassificationFields({
             key={uid}
             {...label}
             placeholder={placeholder}
+            readOnly={readOnly}
             classification={c}
             value={value}
             pathSeparator={pathSeparator}
@@ -111,6 +115,7 @@ interface ValuePickerProps {
   label?: string
   'aria-label'?: string
   placeholder?: string
+  readOnly?: boolean
   onChange: (value: ClassValue | undefined) => void
   onCreating?: (open: boolean) => void
 }

@@ -25,6 +25,8 @@ export interface CommonMenuProps {
   type: EntryType
   ctx: RegisterContext
   accounts: AccountSummary[]
+  /** While the form saves. */
+  disabled: boolean
   /** Fills in To. */
   onTransferTo: (accountUid: string) => void
 }
@@ -35,7 +37,7 @@ export interface CommonMenuProps {
  * shown for review and then entered as the Bills page enters it, leaving the form as it is. As in
  * Money, a credit card has no such button.
  */
-export function CommonMenu({ type, ctx, accounts, onTransferTo }: CommonMenuProps) {
+export function CommonMenu({ type, ctx, accounts, disabled, onTransferTo }: CommonMenuProps) {
   const { t } = useTranslation()
   const [opened, setOpened] = useState(false)
   // The bill being reviewed, as it was chosen.
@@ -72,6 +74,7 @@ export function CommonMenu({ type, ctx, accounts, onTransferTo }: CommonMenuProp
           <Button
             ref={button}
             variant="default"
+            disabled={disabled}
             rightSection={<IconChevronDown size={14} aria-hidden />}
           >
             {t(`register.common.button.${names[type]}`)}

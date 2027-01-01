@@ -423,6 +423,25 @@ describe('classifications', () => {
     expect(field(form, 'Canary Person')).toHaveValue('Canary Kim')
   })
 
+  it('cannot be changed while a save is pending', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'POST' && c.path === '/api/accounts/{uid}/transactions'
+        ? new Promise<Answer>(() => {})
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    await screen.findByLabelText('Canary Property', { selector: 'input' })
+    await user.type(field(form, 'Amount'), '5')
+    await user.type(field(form, 'Canary Property'), '{Enter}')
+    await within(form).findByLabelText('Saving')
+    const property = field(form, 'Canary Property')
+    expect(property).toHaveAttribute('readonly')
+    expect(property).toHaveFocus()
+    await user.keyboard('shed')
+    expect(property).toHaveValue('')
+  })
+
   it('removes a value that is cleared, from the transaction and its only line', async () => {
     const user = userEvent.setup()
     handler = (c) =>

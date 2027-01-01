@@ -76,6 +76,8 @@ export function EntryHead({
 /** What changes the fields; without it they are read only. */
 export interface EntryChanges {
   accounts: AccountSummary[]
+  /** A save is on its way: the fields are read only until it is answered. */
+  saving: boolean
   update: (change: (d: Draft) => Draft) => void
   onPayeeText: (text: string) => void
   onPickPayee: (payee: PayeeItem) => void
@@ -96,6 +98,8 @@ export function EntryFields({ draft, ctx, changes, dateRef, classifications }: E
   const { t } = useTranslation()
   const loan = typeNames(ctx.kind) === undefined
   const transfer = draft.type === 'transfer'
+  // Read only rather than disabled while saving: the field in use keeps the focus.
+  const readOnly = !changes || changes.saving
   const lines = entryLines(draft)
   const split = lines.length > 1
   const line = lines[0]
@@ -126,7 +130,7 @@ export function EntryFields({ draft, ctx, changes, dateRef, classifications }: E
     return {
       label,
       value: draft[field],
-      readOnly: !changes,
+      readOnly,
       onChange: (e: { currentTarget: HTMLInputElement }) => {
         const { value } = e.currentTarget
         changes?.update((d) => ({ ...d, [field]: value }))
@@ -144,6 +148,7 @@ export function EntryFields({ draft, ctx, changes, dateRef, classifications }: E
       <AccountPicker
         key={side}
         label={label}
+        readOnly={readOnly}
         text={value}
         chosen={own ? ctx.accountUid : target.kind === 'transfer' ? target.accountUid : undefined}
         ctx={ctx}
@@ -162,6 +167,7 @@ export function EntryFields({ draft, ctx, changes, dateRef, classifications }: E
       <PayeePicker
         key="payee"
         label={label}
+        readOnly={readOnly}
         text={draft.payeeText}
         pickedName={draft.payeeUid ? draft.payeeName : undefined}
         onText={changes.onPayeeText}
@@ -189,6 +195,7 @@ export function EntryFields({ draft, ctx, changes, dateRef, classifications }: E
       <TargetPicker
         key="category"
         label={label}
+        readOnly={readOnly}
         text={line.targetText}
         target={line.target}
         ctx={ctx}
@@ -232,6 +239,7 @@ export function EntryFields({ draft, ctx, changes, dateRef, classifications }: E
             className={classes.amount}
             label={t('register.entry.otherAmount', { currency: other })}
             value={line.otherAmount}
+            readOnly={readOnly}
             inputMode="decimal"
             onChange={(e) => {
               const otherAmount = e.currentTarget.value
@@ -244,6 +252,7 @@ export function EntryFields({ draft, ctx, changes, dateRef, classifications }: E
         classifications={classifications}
         values={shownValues(draft)}
         pathSeparator={ctx.pathSeparator}
+        readOnly={changes?.saving}
         onChange={changes && ((uid, value) => changes.update((d) => setValue(d, uid, value)))}
       />
     </>

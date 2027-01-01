@@ -121,6 +121,12 @@ export function EntryForm({
     latest.current = draft
   }, [draft])
   const pickedName = useRef(initial.payeeUid ? initial.payeeName : undefined)
+  // While a save is on its way nothing typed or picked is taken: what follows the save would
+  // lose it. A payee fill needs no such check, as a draft that can be sent no longer takes one.
+  const saving = save.isPending
+  const update = (change: (d: Draft) => Draft) => {
+    if (!saving) setDraft(change)
+  }
 
   const isNew = !start.uid
   useEffect(() => {
@@ -139,6 +145,7 @@ export function EntryForm({
   }, [dirty, onDirty])
 
   function pickPayee(p: PayeeItem) {
+    if (saving) return
     pickedName.current = p.name ?? ''
     setDraft((d) => ({ ...d, payeeUid: p.uid, payeeName: p.name ?? '', payeeText: p.name ?? '' }))
     if (!p.uid || !canFill(draft)) return
@@ -156,6 +163,7 @@ export function EntryForm({
 
   /** Typing away from the payee picked forgets it, and any fill from it still on its way. */
   function changePayee(payeeText: string) {
+    if (saving) return
     if (pickedName.current !== undefined && payeeText !== pickedName.current) {
       pickedName.current = undefined
       pending.current += 1
@@ -215,7 +223,9 @@ export function EntryForm({
             ctx={ctx}
             typeRef={typeRef}
             options={options}
-            onType={(type) => setDraft((d) => ({ ...d, type, typePicked: true }))}
+            onType={
+              saving ? undefined : (type) => update((d) => ({ ...d, type, typePicked: true }))
+            }
           />
           <EntryFields
             draft={draft}
@@ -224,10 +234,13 @@ export function EntryForm({
             classifications={classificationList}
             changes={{
               accounts,
-              update: setDraft,
+              saving,
+              update,
               onPayeeText: changePayee,
               onPickPayee: pickPayee,
-              onSplit: () => setSplitOpen(true),
+              onSplit: () => {
+                if (!saving) setSplitOpen(true)
+              },
             }}
           />
           <ClassificationsFailed query={classifications} />
@@ -247,13 +260,15 @@ export function EntryForm({
             <Group gap="md">
               <ClearedBox
                 state={draft.clearedState}
-                onChange={(clearedState) => setDraft((d) => ({ ...d, clearedState }))}
+                onChange={(clearedState) => update((d) => ({ ...d, clearedState }))}
               />
               {onRecur && (
                 <Checkbox
                   label={t('register.entry.recur')}
                   checked={recurring}
-                  onChange={(e) => setRecurring(e.currentTarget.checked)}
+                  onChange={(e) => {
+                    if (!saving) setRecurring(e.currentTarget.checked)
+                  }}
                 />
               )}
               <Text size="xs" c="dimmed">
@@ -267,11 +282,12 @@ export function EntryForm({
                   type={draft.type}
                   ctx={ctx}
                   accounts={accounts}
-                  onTransferTo={(uid) => setDraft((d) => pickAccount(d, 'to', uid, live))}
+                  disabled={saving}
+                  onTransferTo={(uid) => update((d) => pickAccount(d, 'to', uid, live))}
                 />
               )}
               {draft.type !== 'transfer' && (
-                <Button variant="default" onClick={() => setSplitOpen(true)}>
+                <Button variant="default" disabled={saving} onClick={() => setSplitOpen(true)}>
                   {t('register.entry.split')}
                 </Button>
               )}
