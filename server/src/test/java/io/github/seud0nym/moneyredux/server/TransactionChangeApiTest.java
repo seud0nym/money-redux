@@ -68,6 +68,15 @@ class TransactionChangeApiTest extends ScheduleApiTestBase {
     send("PUT", item + "?version=0", entry(-700), 200);
     expect(uid, "updated");
     send("PUT", item + "?version=0", entry(-800), 409);
+    // The same fields and line again write nothing.
+    JsonNode read = send("GET", item, null, 200);
+    ObjectNode same = entry(-700);
+    same.withArray("splits")
+        .removeAll()
+        .addObject()
+        .put("uid", read.at("/splits/0/uid").asText())
+        .put("amountCents", -700);
+    send("PUT", item + "?version=" + versionOf(item), same, 200);
 
     ObjectNode to = json.createObjectNode().put("accountUid", sav);
     String move = item + "/move?version=" + versionOf(item);
@@ -104,6 +113,12 @@ class TransactionChangeApiTest extends ScheduleApiTestBase {
     String item = "/api/investment-transactions/" + uid;
     send("PUT", item + "?version=0", dividend.deepCopy().put("totalCents", 4300), 200);
     expect(uid, "updated");
+    // The same again writes nothing.
+    send(
+        "PUT",
+        item + "?version=" + versionOf(item),
+        dividend.deepCopy().put("totalCents", 4300),
+        200);
     send("DELETE", item + "?version=0", null, 409);
     send("DELETE", item + "?version=" + versionOf(item), null, 204);
     expect(uid, "deleted");

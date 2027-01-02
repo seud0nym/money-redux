@@ -1,6 +1,7 @@
 import { Alert, Button, Loader, Modal, NativeSelect, Stack } from '@mantine/core'
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ReadFailed } from '../app/ReadFailed'
 import { isWithin } from './categoryTree'
 import { listError } from './listError'
 import {
@@ -19,10 +20,13 @@ const TOP = 'top'
 function Form({
   from,
   categories,
+  unread,
   onClose,
 }: {
   from: CategoryDetail
   categories: CategoryItem[]
+  /** The categories could not be read again: what is chosen may not be where it says. */
+  unread: boolean
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -75,7 +79,7 @@ function Form({
             {listError(t, move.error)}
           </Alert>
         )}
-        <Button type="submit" disabled={!chosen} loading={move.isPending}>
+        <Button type="submit" disabled={!chosen || unread} loading={move.isPending}>
           {t('lists.move.submit')}
         </Button>
       </Stack>
@@ -92,12 +96,21 @@ export function CategoryMove({ uid, onClose }: { uid: string; onClose: () => voi
     <Modal opened onClose={onClose} title={t('lists.move.title')}>
       {/* A later read that fails is said beside the form, which keeps what was typed. */}
       {failed && (
-        <Alert color="red" role="alert" mb="sm">
-          {listError(t, failed)}
-        </Alert>
+        <ReadFailed
+          message={listError(t, failed)}
+          onRetry={() => {
+            void from.refetch()
+            void categories.refetch()
+          }}
+        />
       )}
       {from.data && categories.data ? (
-        <Form from={from.data} categories={categories.data} onClose={onClose} />
+        <Form
+          from={from.data}
+          categories={categories.data}
+          unread={failed !== null}
+          onClose={onClose}
+        />
       ) : (
         !failed && <Loader aria-label={t('lists.loading')} />
       )}

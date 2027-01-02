@@ -172,6 +172,7 @@ final class InvestmentTxnHandler {
     Long confirmed = TransactionsHandler.confirmReconciled(ctx);
     String uid = ctx.pathParam("uid");
     Set<String> unfinished = new LinkedHashSet<>();
+    AtomicBoolean wrote = new AtomicBoolean();
     InvestmentTxnDetail out =
         ServerApp.dsl(ctx)
             .transactionResult(
@@ -179,9 +180,12 @@ final class InvestmentTxnHandler {
                   InvestmentTxnStore store = new InvestmentTxnStore(tx.dsl());
                   InvestmentTxnDetail t = store.update(uid, version, in, confirmed);
                   unfinished.addAll(store.madeUnfinished());
+                  wrote.set(!store.wroteNothing());
                   return t;
                 });
-    TransactionsHandler.changed(ctx, uid, ChangeMessage.UPDATED);
+    if (wrote.get()) {
+      TransactionsHandler.changed(ctx, uid, ChangeMessage.UPDATED);
+    }
     TransactionsHandler.madeUnfinished(ctx, unfinished);
     ctx.json(out);
   }

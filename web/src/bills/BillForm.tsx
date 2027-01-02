@@ -17,6 +17,7 @@ import {
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ReadFailed } from '../app/ReadFailed'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUnsavedDraft } from '../app/unsaved'
 import { useAccounts } from '../accounts/useAccounts'
@@ -107,9 +108,18 @@ function BillSession({ uid, from }: { uid?: string; from?: TxnDetail }) {
     setReloads((n) => n + 1)
   }
 
-  // A later read that fails is said above the form, which keeps what was typed.
-  const failure = (schedule.isError || accounts.isError || units.isError) && (
-    <Alert color="red">{schedule.isError ? errorText(t, schedule.error) : t('bills.failed')}</Alert>
+  // A later read that fails is said above the form, which keeps what was typed and is not saved
+  // until the read succeeds.
+  const unread = schedule.isError || accounts.isError || units.isError
+  const failure = unread && (
+    <ReadFailed
+      message={schedule.isError ? errorText(t, schedule.error) : t('bills.failed')}
+      onRetry={() => {
+        void accounts.refetch()
+        void units.refetch()
+        if (uid) void schedule.refetch()
+      }}
+    />
   )
   if (!accounts.data || !units.data || (uid && !snapshot)) {
     return failure || <Loader aria-label={t('bills.loading')} />
@@ -123,6 +133,7 @@ function BillSession({ uid, from }: { uid?: string; from?: TxnDetail }) {
         from={from}
         accounts={accounts.data.accounts ?? []}
         units={units.data}
+        unread={unread}
         onReload={() => void reload()}
       />
     </>
@@ -134,6 +145,7 @@ function BillForm({
   from,
   accounts,
   units,
+  unread,
   onReload,
 }: {
   schedule?: ScheduleDetail
@@ -141,6 +153,8 @@ function BillForm({
   from?: TxnDetail
   accounts: AccountSummary[]
   units: MinorUnits
+  /** What the form reads could not be read again, so it is not saved meanwhile. */
+  unread: boolean
   onReload: () => void
 }) {
   const { t } = useTranslation()
@@ -635,7 +649,7 @@ function BillForm({
                   {t('register.entry.cancel')}
                 </Button>
                 {!ended && (
-                  <Button type="submit" loading={busy}>
+                  <Button type="submit" loading={busy} disabled={unread}>
                     {t('register.entry.save')}
                   </Button>
                 )}

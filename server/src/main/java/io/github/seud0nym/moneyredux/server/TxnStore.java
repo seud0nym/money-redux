@@ -643,6 +643,7 @@ public final class TxnStore {
     }
     TxnDetail after = detail(t.getId());
     if (after.equals(before)) {
+      wroteNothing = true;
       return after;
     }
     // The detail shows each transfer's other side, and any change to the other side shows here
@@ -757,7 +758,7 @@ public final class TxnStore {
     return detail(t.getId());
   }
 
-  /** Whether the create or move asked for was done already, so that nothing was written. */
+  /** Whether the book already had what the write asked for, so that nothing was written. */
   boolean wroteNothing() {
     return wroteNothing;
   }

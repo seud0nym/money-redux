@@ -1,12 +1,22 @@
-import { Alert, Button, Loader, Modal, NativeSelect, Stack, TextInput } from '@mantine/core'
+import { Button, Loader, Modal, NativeSelect, Stack, TextInput } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ReadFailed } from '../app/ReadFailed'
 import { listError } from './listError'
 import { MergeConfirm } from './MergeConfirm'
 import { type PayeeDetail, useMergePayee, useMergeTargets, usePayee } from './useLists'
 
-function Steps({ from, onClose }: { from: PayeeDetail; onClose: () => void }) {
+function Steps({
+  from,
+  unread,
+  onClose,
+}: {
+  from: PayeeDetail
+  /** The payee could not be read again. */
+  unread: boolean
+  onClose: () => void
+}) {
   const { t } = useTranslation()
   const [version] = useState(from.version)
   const [search, setSearch] = useState('')
@@ -30,6 +40,7 @@ function Steps({ from, onClose }: { from: PayeeDetail; onClose: () => void }) {
         into={into.name}
         error={merge.isError ? listError(t, merge.error) : undefined}
         pending={merge.isPending}
+        disabled={unread || targets.isError}
         onCancel={onClose}
         onConfirm={() =>
           merge.mutate({ uid: from.uid ?? '', version, intoUid: into.uid }, { onSuccess: onClose })
@@ -44,7 +55,9 @@ function Steps({ from, onClose }: { from: PayeeDetail; onClose: () => void }) {
         value={search}
         onChange={(e) => setSearch(e.currentTarget.value)}
       />
-      {targets.isError && <Alert color="red">{t('lists.payees.failed')}</Alert>}
+      {targets.isError && (
+        <ReadFailed message={t('lists.payees.failed')} onRetry={() => void targets.refetch()} />
+      )}
       <NativeSelect
         label={t('lists.merge.into')}
         value={into?.uid ?? ''}
@@ -54,7 +67,7 @@ function Steps({ from, onClose }: { from: PayeeDetail; onClose: () => void }) {
         }}
         data={[{ value: '', label: t('lists.merge.choose') }, ...options]}
       />
-      <Button disabled={!into} onClick={() => setConfirming(true)}>
+      <Button disabled={!into || unread || targets.isError} onClick={() => setConfirming(true)}>
         {t('lists.merge.continue')}
       </Button>
     </Stack>
@@ -68,12 +81,10 @@ export function PayeeMerge({ uid, onClose }: { uid: string; onClose: () => void 
     <Modal opened onClose={onClose} title={t('lists.merge.payeeTitle')}>
       {/* A later read that fails is said beside the form, which keeps what was typed. */}
       {from.isError && (
-        <Alert color="red" role="alert" mb="sm">
-          {listError(t, from.error)}
-        </Alert>
+        <ReadFailed message={listError(t, from.error)} onRetry={() => void from.refetch()} />
       )}
       {from.data ? (
-        <Steps from={from.data} onClose={onClose} />
+        <Steps from={from.data} unread={from.isError} onClose={onClose} />
       ) : (
         !from.isError && <Loader aria-label={t('lists.loading')} />
       )}

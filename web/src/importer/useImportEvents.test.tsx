@@ -292,13 +292,14 @@ describe('the window WebSocket', () => {
         useQueries({ queries: shown.map((queryKey, i) => ({ queryKey, queryFn: reads[i] })) })
         return null
       }
+      const client = createQueryClient()
       const page = render(
-        <QueryClientProvider client={createQueryClient()}>
+        <QueryClientProvider client={client}>
           <Page />
         </QueryClientProvider>,
       )
       await flush()
-      return { page, counts: () => reads.map((read) => read.mock.calls.length) }
+      return { client, page, counts: () => reads.map((read) => read.mock.calls.length) }
     }
 
     const send = (entity: string) => {
@@ -364,13 +365,15 @@ describe('the window WebSocket', () => {
     })
 
     it('drops the read when the window goes away', async () => {
-      const { page, counts } = await watch()
+      const { client, page } = await watch()
+      // With the page gone nothing would be read again whether the timer ran or not.
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
 
       send('transaction')
       page.unmount()
       await wait(CHANGE_BATCH_MS)
 
-      expect(counts()).toEqual(shown.map(() => 1))
+      expect(invalidate).not.toHaveBeenCalled()
     })
   })
 

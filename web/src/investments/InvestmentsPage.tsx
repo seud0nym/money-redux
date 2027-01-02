@@ -525,12 +525,14 @@ export function InvestmentsPage() {
 
   if (isPending || units.isPending) return <Loader aria-label={t('investments.loading')} />
   // A later read that fails is said above the list, and takes away no price being typed.
-  if (!data || !units.data) return <Alert color="red">{t('investments.failed')}</Alert>
+  if (!data || !units.data || units.isError) {
+    return <Alert color="red">{t('investments.failed')}</Alert>
+  }
 
   const shown = data.filter((a) => showClosed || !a.closed)
   return (
     <Stack>
-      {(isError || units.isError) && <Alert color="red">{t('investments.failed')}</Alert>}
+      {isError && <Alert color="red">{t('investments.failed')}</Alert>}
       <Group justify="space-between">
         <Title order={1}>{t('investments.title')}</Title>
         <Group>

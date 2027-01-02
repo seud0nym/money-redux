@@ -295,6 +295,16 @@ describe('categories page', () => {
     expect([...values].sort()).toEqual([...expected].sort())
   })
 
+  it('does not move while the categories cannot be read again', async () => {
+    renderPage()
+    const { dialog, under } = await openMove('Canary Travel')
+    await userEvent.selectOptions(under, 'c-2')
+    get.mockResolvedValue({ data: undefined, error: {} })
+    await act(() => client.invalidateQueries())
+    expect(await within(dialog).findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Move' })).toBeDisabled()
+  })
+
   it('moves under another category with the version read', async () => {
     renderPage()
     await moveTo('Canary Travel', 'c-2')

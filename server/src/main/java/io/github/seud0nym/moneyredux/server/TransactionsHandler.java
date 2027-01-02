@@ -160,6 +160,7 @@ final class TransactionsHandler {
     Long confirmed = confirmReconciled(ctx);
     String uid = ctx.pathParam("uid");
     Set<String> unfinished = new LinkedHashSet<>();
+    AtomicBoolean wrote = new AtomicBoolean();
     TxnDetail out =
         ServerApp.dsl(ctx)
             .transactionResult(
@@ -167,9 +168,12 @@ final class TransactionsHandler {
                   TxnStore store = new TxnStore(tx.dsl());
                   TxnDetail t = store.update(uid, version, in, confirmed);
                   unfinished.addAll(store.madeUnfinished());
+                  wrote.set(!store.wroteNothing());
                   return t;
                 });
-    changed(ctx, uid, ChangeMessage.UPDATED);
+    if (wrote.get()) {
+      changed(ctx, uid, ChangeMessage.UPDATED);
+    }
     madeUnfinished(ctx, unfinished);
     ctx.json(out);
   }

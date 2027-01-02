@@ -360,6 +360,7 @@ final class InvestmentTxnStore {
     }
     InvestmentTxnDetail after = detail(t.getId());
     if (after.equals(before)) {
+      wroteNothing = true;
       return after;
     }
     Cash now = cashOf(t);
