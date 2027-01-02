@@ -7,6 +7,7 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
 import io.github.seud0nym.moneyredux.server.standalone.DataFolder;
+import io.github.seud0nym.moneyredux.server.standalone.FailureNotice;
 import io.github.seud0nym.moneyredux.server.standalone.InstanceLock;
 import io.github.seud0nym.moneyredux.server.standalone.Standalone;
 import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
@@ -335,7 +336,10 @@ public final class Main {
               null,
               running::set);
     } catch (StandaloneException e) {
-      // Already logged with its reason.
+      // Already logged with its reason, and anything started is shut down again. With nothing left
+      // to shut down, a stop while the message is up ends the process at once.
+      running.set(null);
+      FailureNotice.show(config.openWindow(), e.reason(), log);
       System.exit(e.reason().exitCode()); // lint-allow-console
       return;
     }

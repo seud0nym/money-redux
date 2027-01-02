@@ -631,6 +631,10 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   neither browser installed the launch stops with `standalone.failed` (`NO_BROWSER`) and exit code 3. It checks right
   after taking the lock, before the book opens or the lock file is published, so no second launch is ever sent to an
   instance about to stop; a second launch checks before asking for a launch code. Other launch failures exit with 1.
+- **A failed launch is shown.** Before it exits, `Main` shows a window (`FailureNotice`) that says what to install
+  (`NO_BROWSER`) or where to look (any other reason), and the process ends when it is closed, or on a stop signal.
+  Nothing is shown with `--open-window=false` or without a screen, and a window that cannot be shown is logged as
+  `standalone.notice_failed`. A start that fails before the launch (bad configuration, no log folder) shows nothing.
 - **Window switches.** Every window starts with `--no-first-run`, `--no-default-browser-check`, `--disable-extensions`
   and `--disable-sync`. Without them the Edge profile signed in to the user's Microsoft account, synced their Edge
   extensions, and each extension opened its welcome page in a second, ordinary browser window (issue #245), which
