@@ -32,7 +32,7 @@ Moving from standalone to server is a backup restored on the server (`README.md`
 | Internationalisation | Foundations in v1, English only: react-i18next with a lint rule against hard-coded text; `Intl` formatting by locale and currency; locale-aware amount entry; error codes from the server; financial-year start and first day of week as settings; per-locale starter categories; a pseudo-locale for development | Cheap from the first component, costly to retrofit |
 | Configuration | Command-line flags, then `MONEYREDUX_*` environment variables, then an optional `money-redux.properties`, then defaults. Standalone by default; the container sets server mode. Data: the per-user app-data folder (`%LOCALAPPDATA%\MoneyRedux`, `~/Library/Application Support/MoneyRedux`, `$XDG_DATA_HOME/money-redux`, which is `~/.local/share/money-redux` if unset; the `money-redux` folder that early builds used on Windows and macOS is not read or migrated: Data folder, below), `/data` in the container; one file per set of books, logs in their own folder. In both modes the data folder must be private to its owner (Data folder, below) | One typed config class, no library |
 | Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked; and a request that can change data (any method but `GET`, `HEAD` and `OPTIONS`) or a WebSocket upgrade is refused with `ORIGIN_NOT_ALLOWED`, before any route runs, unless it comes from the window's own origin, port included (issues #126, #293; the rules are under Origin in Server mode access). The window is always an app-mode Edge or Chrome/Chromium with its own profile, which loads only this app (no extensions, so none can open a welcome page in another window, and no sync, so a signed-in Microsoft account installs nothing; issue #245); with neither installed the launch stops with `standalone.failed` (`NO_BROWSER`, exit code 3) instead of opening the default browser (issue #60) | Stops other local users and web pages from calling the API. A cookie is scoped by host, not port, so a profile that also visits other sites would send the token to any other service on loopback, where another local user could read it. `SameSite=Strict` alone does not separate ports: a page on another port of the same loopback host is same-site, so the browser sends the cookie with its requests, and without the origin check such a page could lock the book, which needs no CORS preflight |
-| Server mode | `0.0.0.0:8080`, TLS from a reverse proxy, forwarded headers trusted only from configured proxies; the app itself refuses clients outside the household network (Server mode access, below), and everyone it admits signs in (Sign-in, below) | Two layers: a network rule set wrongly, or a program on a household device, does not open the books by itself |
+| Server mode | `0.0.0.0:8080`, TLS from a reverse proxy, from the app itself, or from both when the proxy is on another machine (TLS in the app, below; the app's own is not built yet), forwarded headers trusted only from configured proxies; the app itself refuses clients outside the household network (Server mode access, below), and everyone it admits signs in (Sign-in, below) | Two layers: a network rule set wrongly, or a program on a household device, does not open the books by itself |
 | Server and standalone stop | SIGINT or SIGTERM wakes the main thread, which stops the HTTP server, the windows, imports and the book (its checkpoint), logging any failed step and running the rest, then exits 0, or 1 if a step failed. The signals are taken with `sun.misc.Signal`, through reflection because javac's warning for it cannot be suppressed. Any other JVM shutdown runs the same steps in a hook, with the JVM's own status; a JVM that will not hand the signals over (`-Xrs`) logs `server.stop_signals_unhandled` at start (issues #166 and #225; standalone runs its own shutdown, the same one as an idle stop, and takes the lock file's release with it. A stop while standalone is still opening the book ends the start at once with status 1, and the operating system releases the lock; from the moment the book is open, a stop runs the shutdown, issue #242) | A service manager or container sees a failed shutdown. `System.exit` from a shutdown hook blocks, and `Runtime.halt` skips the other hooks, such as the importer's, which deletes its copy of a Money file |
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
@@ -114,6 +114,58 @@ Decided in issue #81, for v0.1, which had no sign-in. The rules stay now that th
   send any request the network rules admit; the sign-in stops that one.
 - **The default bind stays `0.0.0.0:8080`**, which a container needs: the network rules, not the bind, decide who is
   served.
+
+## TLS in the app
+
+Decided in issue #279 (confirmed 2027-01-02). Not built yet: the settings and the listener (#764), the connection's
+scheme in the rules above (#765), certificate reload (#766), and the setup guide and screen text (#767). Until each is
+built, the rules above stand as they are.
+
+The rule for secrets (above) already refuses a password or a key over plain HTTP. What the app cannot do is check the
+link from a proxy: it takes the proxy's word, and the docs ask the operator to protect that link. The rule also makes a
+proxy necessary for any household that signs in from another device.
+
+| Option | For | Against |
+|---|---|---|
+| A. No change: TLS only from a proxy | Nothing to build; a proxy such as Caddy also gets and renews the certificate | The link from a proxy on another machine stays the operator's to protect, and the app cannot tell when it is not; without a proxy, no other device can sign in unless the rule is turned off |
+| **B. Optional TLS in the app, from certificate and key files** | No proxy needed; a proxy on another machine can reach the app over TLS, and with TLS on nothing reaches it any other way; the web server the app uses (Jetty) has it, so no new dependency | Settings, file checks and certificate reload to build and keep; the operator still needs a certificate that the household's browsers trust |
+| C. B, and TLS required for secrets when no trusted proxy is configured | No setting turns the rule off | Only `allow-plain-secrets` does that now, by choice and with a warning at every start; without it, trying the container on one PC would need a certificate or a proxy, as its requests do not come from loopback |
+
+**Decision: B.**
+
+- **Off unless set.** Without the two settings below nothing changes: plain HTTP, the rule for secrets, and its opt-out
+  `allow-plain-secrets`.
+- **Two settings, both or neither,** in server mode only: `tls-certificate-file` (PEM, the server's certificate first,
+  then the chain) and `tls-key-file` (PEM, not encrypted: PKCS #8, PKCS #1 or SEC 1, since certificate tools differ in
+  which they write). They are ordinary path settings, and like every path are never logged.
+- **TLS replaces plain HTTP** on the one port the app has. There is no second port and no redirect. A server whose TLS
+  settings are wrong does not start; it never falls back to plain HTTP. TLS 1.2 and 1.3 only. No
+  `Strict-Transport-Security` header: a browser applies it to every port of the host name, which on a home server
+  other programs share.
+- **The files are checked like the machine key file** (schema design D18.5), before they are read. Either one that
+  group or others can write to is refused. A key that group or others can read gives a warning, not a refusal,
+  because Docker and Kubernetes mount secrets that way. The key must not be in the data folder or beside a book, where a
+  backup would carry it.
+- **A renewed certificate is taken up without a restart,** because a restart locks every encrypted book that has no
+  machine key, and certificates are short-lived (a public one will last 47 days at most from March 2029). The app
+  compares the files' contents at intervals rather than watching for changes, which mounts and swapped symbolic
+  links can hide. It checks a new pair completely, and that the key belongs to the certificate, before using it. A bad
+  pair, which may be a renewal half written, leaves the old one in use and logs a warning; so does a certificate close
+  to its end. Open connections go on.
+- **Logs say only what kind of problem it is:** a typed event with a reason and, for a certificate close to its end, the
+  days left. Never a path, a name or date from the certificate, any part of a file, or a library's message. A
+  certificate's names can hold a person's name.
+- **The secrets rule and the `Origin` check take the scheme from the connection** when the client connects directly.
+  Over TLS it is `https`, so secrets are allowed, the app's own origin is `https://`, and the session cookie is `Secure`.
+  For a request through a trusted proxy, `X-Forwarded-Proto` still decides, because it speaks of the other link, from
+  the browser to the proxy. A trusted proxy that connects over TLS but sends no `X-Forwarded-Proto` has not said that
+  the browser's link is protected, so its requests may not carry secrets.
+- **A trusted proxy may still connect over plain HTTP when the app's TLS is off,** and the app still cannot see whether that
+  link is protected: list only a proxy on the same host. A proxy on another machine connects over the app's TLS.
+- **Such a proxy should also check the app's certificate** (nginx does not unless told to, with
+  `proxy_ssl_verify`): otherwise the link is encrypted, but to whoever answers. The docs say so.
+- **Not included:** a certificate the app makes for itself, since browsers would warn about it and people would learn to
+  click past the warning; and getting certificates (ACME), which a proxy or a certificate tool does better.
 
 ## Sign-in
 
