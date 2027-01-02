@@ -586,6 +586,7 @@
     "BOOK_KEY_FILE_INVALID": "The book's key file cannot be used: it is damaged or belongs to another book. Unlock it with the recovery key.",
     "RECOVERY_KEY_INVALID": "That recovery key is not complete or has a typing error. Check each group of four.",
     "RECOVERY_NOT_CONFIRMED": "That is not the recovery key's last group. Check the key you saved.",
+    "RECOVERY_KEY_SUPERSEDED": "This recovery key was not used, because a newer one was made since, perhaps in another window. Do not keep it. Go back, then start again from the password.",
     "RECOVERY_CLAIM_INVALID": "The recovery key can no longer be shown here. Open Settings, then Security, and choose Show recovery key.",
     "SETUP_NOT_STARTED": "This was interrupted: the app restarted or the book was locked. Start again from the password.",
     "NO_BOOK": "There is no book yet. Reload the page to set one up.",

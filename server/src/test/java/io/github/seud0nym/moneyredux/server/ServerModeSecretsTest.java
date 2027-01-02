@@ -51,6 +51,7 @@ class ServerModeSecretsTest {
   /** One route that carries a secret. */
   private record Route(String method, String path, String body) {}
 
+  private static final String STEP_2_BODY = "{\"issuanceId\":\"CANARY\",\"lastGroup\":\"CANARY\"}";
   private static final String PW_BODY = "{\"password\":\"" + PASSWORD + "\"}";
 
   /**
@@ -60,10 +61,10 @@ class ServerModeSecretsTest {
       List.of(
           new Route("POST", "/api/book/unlock", PW_BODY),
           new Route("POST", "/api/book/setup/key", PW_BODY),
-          new Route("POST", "/api/book/setup/encrypted", "{\"lastGroup\":\"CANARY\"}"),
+          new Route("POST", "/api/book/setup/encrypted", STEP_2_BODY),
           new Route("POST", "/api/book/setup/plain", "{\"confirmNotEncrypted\":true}"),
           new Route("POST", "/api/book/encrypt/key", PW_BODY),
-          new Route("POST", "/api/book/encrypt", "{\"lastGroup\":\"CANARY\"}"),
+          new Route("POST", "/api/book/encrypt", STEP_2_BODY),
           new Route(
               "POST",
               "/api/book/decrypt",
@@ -73,7 +74,7 @@ class ServerModeSecretsTest {
               "/api/book/password",
               "{\"password\":\"" + PASSWORD + "\",\"newPassword\":\"CANARY_NEW_PW_77aa\"}"),
           new Route("POST", "/api/book/rotate/key", PW_BODY),
-          new Route("POST", "/api/book/rotate", "{\"lastGroup\":\"CANARY\"}"),
+          new Route("POST", "/api/book/rotate", STEP_2_BODY),
           new Route("POST", "/api/book/recovery-key", PW_BODY),
           new Route("POST", "/api/book/recovery-key/claim", "{\"claimToken\":\"CANARY\"}"),
           new Route("POST", "/api/book/recovery-key/confirm", "{\"lastGroup\":\"CANARY\"}"),
@@ -511,7 +512,11 @@ class ServerModeSecretsTest {
     assertEquals(before, machineKeyPresent());
     String recovery = begun.json().get("recoveryKey").asText();
     String group = recovery.substring(recovery.length() - 4);
-    Resp done = post("/api/book/rotate", "{\"lastGroup\":\"" + group + "\"}");
+    String issuanceId = begun.json().required("issuanceId").asText();
+    Resp done =
+        post(
+            "/api/book/rotate",
+            "{\"issuanceId\":\"" + issuanceId + "\",\"lastGroup\":\"" + group + "\"}");
     assertEquals(200, done.status(), done.body());
     assertFalse(logged().contains(recovery));
     JsonNode dropped = begun.json().get("machineKeyDropped");

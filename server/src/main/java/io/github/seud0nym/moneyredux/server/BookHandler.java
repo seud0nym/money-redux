@@ -83,6 +83,7 @@ final class BookHandler {
   private static final String RECOVERY_KEY = "recoveryKey";
   private static final String CLAIM_TOKEN = "claimToken";
   private static final String LAST_GROUP = "lastGroup";
+  private static final String ISSUANCE_ID = "issuanceId";
   private static final String CONFIRM_PLAIN = "confirmNotEncrypted";
   private static final String NEW_PASSWORD = "newPassword";
   private static final String MACHINE_KEY = "machineKey";
@@ -181,8 +182,14 @@ final class BookHandler {
   /** Request of {@code POST /api/book/recovery-key/claim}: the token the import answered. */
   public record ClaimRecoveryKey(String claimToken) {}
 
-  /** Request of the routes that confirm a recovery key: its last group of four. */
+  /** Request of {@code POST /api/book/recovery-key/confirm}: the key's last group of four. */
   public record ConfirmRecoveryKey(String lastGroup) {}
+
+  /**
+   * Request of the second step of a setup, an encrypt or a rotation: the recovery key's last group
+   * of four, and the issuance id that came with the key.
+   */
+  public record ConfirmIssuedRecoveryKey(String issuanceId, String lastGroup) {}
 
   /** Request of {@code POST /api/book/setup/plain}: must be true. */
   public record ConfirmPlain(boolean confirmNotEncrypted) {}
@@ -209,16 +216,26 @@ final class BookHandler {
    */
   public record ExportRequest(String exportPassword, @OpenApiNullable String password) {}
 
-  /** Response of {@code POST /api/book/setup/key}: in 14 groups of four joined by {@code -}. */
+  /** Response of {@code POST /api/book/recovery-key/claim}: in 14 groups of four, {@code -}. */
   public record NewRecoveryKey(String recoveryKey) {}
 
   /**
-   * Response of {@code POST /api/book/rotate/key}: the new recovery key, grouped, whether the book
-   * has a machine key that stops working once the recovery key is replaced, and whether anyone's
-   * sign-in password then stops unlocking the book.
+   * Response of the first step of a setup or an encrypt: the recovery key, in 14 groups of four
+   * joined by {@code -}, and the id of its issuance, which the second step sends back. The id is
+   * not secret.
+   */
+  public record IssuedRecoveryKey(String recoveryKey, String issuanceId) {}
+
+  /**
+   * Response of {@code POST /api/book/rotate/key}: the new recovery key and the id of its issuance,
+   * as {@link IssuedRecoveryKey}, whether the book has a machine key that stops working once the
+   * recovery key is replaced, and whether anyone's sign-in password then stops unlocking the book.
    */
   public record ReplacementRecoveryKey(
-      String recoveryKey, boolean machineKeyDropped, boolean signInUnlockDropped) {}
+      String recoveryKey,
+      String issuanceId,
+      boolean machineKeyDropped,
+      boolean signInUnlockDropped) {}
 
   /** Response of {@code POST /api/book/recovery-key}: grouped, and as 64 hex digits. */
   public record RecoveryKeyShown(String recoveryKey, String hex) {}
@@ -427,8 +444,9 @@ final class BookHandler {
       summary = "Setup, step 1: choose the book password and get the recovery key",
       description =
           "Only while there is no book. The key is shown once here; step 2 makes the book once"
-              + " its last group is typed back. Errors: 400 INVALID_REQUEST, 403 SECRET_NEEDS_TLS,"
-              + " 409 BOOK_EXISTS.",
+              + " its last group is typed back, and takes the issuanceId answered here. A setup"
+              + " begun earlier can then no longer be finished. Errors: 400 INVALID_REQUEST, 403"
+              + " SECRET_NEEDS_TLS, 409 BOOK_EXISTS.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -437,7 +455,7 @@ final class BookHandler {
       responses = {
         @OpenApiResponse(
             status = "200",
-            content = {@OpenApiContent(from = NewRecoveryKey.class)}),
+            content = {@OpenApiContent(from = IssuedRecoveryKey.class)}),
         @OpenApiResponse(
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
@@ -453,17 +471,13 @@ final class BookHandler {
     requireSafeForSecrets(ctx);
     try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD))) {
       byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(PASSWORD)));
-      char[] key;
+      BookHolder.Issued issued;
       try {
-        key = holder(ctx).beginEncryptedSetup(bytes);
+        issued = holder(ctx).beginEncryptedSetup(bytes);
       } finally {
         Arrays.fill(bytes, (byte) 0);
       }
-      try {
-        writeSecretJson(ctx, new String[] {RECOVERY_KEY}, new char[][] {key});
-      } finally {
-        Arrays.fill(key, '\0');
-      }
+      writeIssued(ctx, issued, "");
     }
   }
 
@@ -473,13 +487,15 @@ final class BookHandler {
       operationId = "finishBookSetup",
       summary = "Setup, step 2: confirm the recovery key and make the encrypted book",
       description =
-          "Errors: 400 INVALID_REQUEST or RECOVERY_NOT_CONFIRMED, 403 SECRET_NEEDS_TLS, 409"
-              + " BOOK_EXISTS or SETUP_NOT_STARTED.",
+          "issuanceId is the one step 1 answered with the key. Errors: 400 INVALID_REQUEST or"
+              + " RECOVERY_NOT_CONFIRMED, 403 SECRET_NEEDS_TLS, 409 BOOK_EXISTS, SETUP_NOT_STARTED"
+              + " or RECOVERY_KEY_SUPERSEDED (step 1 was done again since, so this key is not"
+              + " used).",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
               required = true,
-              content = {@OpenApiContent(from = ConfirmRecoveryKey.class)}),
+              content = {@OpenApiContent(from = ConfirmIssuedRecoveryKey.class)}),
       responses = {
         @OpenApiResponse(
             status = "200",
@@ -497,9 +513,10 @@ final class BookHandler {
   static void setupEncrypted(Context ctx) {
     noStore(ctx);
     requireSafeForSecrets(ctx);
-    try (SecretBody body = SecretBody.read(ctx, Set.of(LAST_GROUP))) {
+    try (SecretBody body = SecretBody.read(ctx, Set.of(ISSUANCE_ID, LAST_GROUP))) {
+      String issuanceId = issuanceId(body);
       char[] typed = body.requiredString(LAST_GROUP);
-      ctx.json(runFor(ctx, book -> book.finishEncryptedSetup(typed)));
+      ctx.json(runFor(ctx, book -> book.finishEncryptedSetup(issuanceId, typed)));
     }
   }
 
@@ -687,8 +704,9 @@ final class BookHandler {
       summary = "Encrypt this book, step 1: choose its password and get the recovery key",
       description =
           "Only for an open book that is not encrypted. The key is shown once here; step 2"
-              + " encrypts the book once its last group is typed back. Errors: 400"
-              + " INVALID_REQUEST, 403 SECRET_NEEDS_TLS, 409 BOOK_ENCRYPTED or NO_BOOK, 423"
+              + " encrypts the book once its last group is typed back, and takes the issuanceId"
+              + " answered here. An encrypt begun earlier can then no longer be finished. Errors:"
+              + " 400 INVALID_REQUEST, 403 SECRET_NEEDS_TLS, 409 BOOK_ENCRYPTED or NO_BOOK, 423"
               + " BOOK_LOCKED or BOOK_DAMAGED.",
       tags = {"Book"},
       requestBody =
@@ -698,7 +716,7 @@ final class BookHandler {
       responses = {
         @OpenApiResponse(
             status = "200",
-            content = {@OpenApiContent(from = NewRecoveryKey.class)}),
+            content = {@OpenApiContent(from = IssuedRecoveryKey.class)}),
         @OpenApiResponse(
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
@@ -717,13 +735,13 @@ final class BookHandler {
     requireSafeForSecrets(ctx);
     try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD))) {
       byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(PASSWORD)));
-      char[] key;
+      BookHolder.Issued issued;
       try {
-        key = holder(ctx).beginEncrypt(bytes);
+        issued = holder(ctx).beginEncrypt(bytes);
       } finally {
         Arrays.fill(bytes, (byte) 0);
       }
-      writeKey(ctx, key);
+      writeIssued(ctx, issued, "");
     }
   }
 
@@ -734,8 +752,10 @@ final class BookHandler {
       summary = "Encrypt this book, step 2: confirm the recovery key and encrypt the book",
       description =
           "The book is copied into an encrypted file, checked and swapped in; meanwhile its state"
-              + " is REKEYING. Errors: 400 INVALID_REQUEST or RECOVERY_NOT_CONFIRMED, 403"
-              + " SECRET_NEEDS_TLS, 409 SETUP_NOT_STARTED, BOOK_ENCRYPTED, NO_BOOK or BOOK_BUSY"
+              + " is REKEYING. issuanceId is the one step 1 answered with the key. Errors: 400"
+              + " INVALID_REQUEST or RECOVERY_NOT_CONFIRMED, 403 SECRET_NEEDS_TLS, 409"
+              + " SETUP_NOT_STARTED, RECOVERY_KEY_SUPERSEDED (step 1 was done again since, so this"
+              + " key is not used), BOOK_ENCRYPTED, NO_BOOK or BOOK_BUSY"
               + " (an import is running),"
               + " 423 BOOK_LOCKED or BOOK_DAMAGED, 500 BOOK_REKEY_FAILED (the book is"
               + " unchanged) or BOOK_REKEY_KEY_FILE_PENDING (the book is encrypted and open; its"
@@ -744,7 +764,7 @@ final class BookHandler {
       requestBody =
           @OpenApiRequestBody(
               required = true,
-              content = {@OpenApiContent(from = ConfirmRecoveryKey.class)}),
+              content = {@OpenApiContent(from = ConfirmIssuedRecoveryKey.class)}),
       responses = {
         @OpenApiResponse(
             status = "200",
@@ -768,8 +788,8 @@ final class BookHandler {
   static void encrypt(Context ctx) {
     noStore(ctx);
     requireSafeForSecrets(ctx);
-    try (SecretBody body = SecretBody.read(ctx, Set.of(LAST_GROUP))) {
-      ctx.json(holder(ctx).finishEncrypt(body.requiredString(LAST_GROUP)));
+    try (SecretBody body = SecretBody.read(ctx, Set.of(ISSUANCE_ID, LAST_GROUP))) {
+      ctx.json(holder(ctx).finishEncrypt(issuanceId(body), body.requiredString(LAST_GROUP)));
     }
   }
 
@@ -779,12 +799,14 @@ final class BookHandler {
       operationId = "beginRotateBookKey",
       summary = "Replace the recovery key, step 1: type the password again and get the new key",
       description =
-          "The book stays as it is until step 2. machineKeyDropped: the book has a machine key that"
-              + " step 2 will stop from unlocking it, because the server's machine key file does not"
-              + " hold it. signInUnlockDropped: step 2 also stops the sign-in passwords that unlock"
-              + " the book from doing so. Errors: 400 INVALID_REQUEST, 401 UNLOCK_FAILED,"
-              + " 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK, BOOK_KEY_FILE_MISSING or"
-              + " BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED or BOOK_DAMAGED, 429 UNLOCK_THROTTLED.",
+          "The book stays as it is until step 2, which takes the issuanceId answered here. A"
+              + " replacement begun earlier can then no longer be finished. machineKeyDropped: the"
+              + " book has a machine key that step 2 will stop from unlocking it, because the"
+              + " server's machine key file does not hold it. signInUnlockDropped: step 2 also stops"
+              + " the sign-in passwords that unlock the book from doing so. Errors: 400"
+              + " INVALID_REQUEST, 401 UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED,"
+              + " NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED or"
+              + " BOOK_DAMAGED, 429 UNLOCK_THROTTLED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -824,19 +846,13 @@ final class BookHandler {
       } finally {
         Arrays.fill(bytes, (byte) 0);
       }
-      char[] key = begun.recoveryKey();
-      try {
-        writeSecretJson(
-            ctx,
-            new String[] {RECOVERY_KEY},
-            new char[][] {key},
-            ",\"machineKeyDropped\":"
-                + begun.machineKeyDropped()
-                + ",\"signInUnlockDropped\":"
-                + begun.signInUnlockDropped());
-      } finally {
-        Arrays.fill(key, '\0');
-      }
+      writeIssued(
+          ctx,
+          begun.issued(),
+          ",\"machineKeyDropped\":"
+              + begun.machineKeyDropped()
+              + ",\"signInUnlockDropped\":"
+              + begun.signInUnlockDropped());
     }
   }
 
@@ -847,8 +863,10 @@ final class BookHandler {
       summary = "Replace the recovery key, step 2: confirm the new key and re-encrypt the book",
       description =
           "The book is copied under the new key, checked and swapped in; meanwhile its state is"
-              + " REKEYING. The old recovery key no longer opens it. Errors: 400 INVALID_REQUEST or"
+              + " REKEYING. The old recovery key no longer opens it. issuanceId is the one step 1"
+              + " answered with the key. Errors: 400 INVALID_REQUEST or"
               + " RECOVERY_NOT_CONFIRMED, 403 SECRET_NEEDS_TLS, 409 SETUP_NOT_STARTED,"
+              + " RECOVERY_KEY_SUPERSEDED (step 1 was done again since, so this key is not used),"
               + " BOOK_NOT_ENCRYPTED, NO_BOOK or BOOK_BUSY,"
               + " 423 BOOK_LOCKED or BOOK_DAMAGED, 500 BOOK_REKEY_FAILED"
               + " (the book is unchanged), BOOK_REKEY_PLAIN_COPY_LEFT (the same, but an unencrypted"
@@ -859,7 +877,7 @@ final class BookHandler {
       requestBody =
           @OpenApiRequestBody(
               required = true,
-              content = {@OpenApiContent(from = ConfirmRecoveryKey.class)}),
+              content = {@OpenApiContent(from = ConfirmIssuedRecoveryKey.class)}),
       responses = {
         @OpenApiResponse(
             status = "200",
@@ -883,8 +901,8 @@ final class BookHandler {
   static void rotate(Context ctx) {
     noStore(ctx);
     requireSafeForSecrets(ctx);
-    try (SecretBody body = SecretBody.read(ctx, Set.of(LAST_GROUP))) {
-      ctx.json(holder(ctx).finishRotate(body.requiredString(LAST_GROUP)));
+    try (SecretBody body = SecretBody.read(ctx, Set.of(ISSUANCE_ID, LAST_GROUP))) {
+      ctx.json(holder(ctx).finishRotate(issuanceId(body), body.requiredString(LAST_GROUP)));
     }
   }
 
@@ -1477,6 +1495,29 @@ final class BookHandler {
     } finally {
       Arrays.fill(key, '\0');
     }
+  }
+
+  /**
+   * A recovery key still to be confirmed, as {@link IssuedRecoveryKey}; the characters are zeroed.
+   *
+   * @param more as for {@link #writeSecretJson}
+   */
+  private static void writeIssued(Context ctx, BookHolder.Issued issued, String more) {
+    char[] key = issued.recoveryKey();
+    try {
+      writeSecretJson(
+          ctx,
+          new String[] {RECOVERY_KEY},
+          new char[][] {key},
+          ",\"" + ISSUANCE_ID + "\":\"" + issued.issuanceId() + "\"" + more);
+    } finally {
+      Arrays.fill(key, '\0');
+    }
+  }
+
+  /** The issuance a second step confirms. Not a secret, so a string is fine; still never logged. */
+  private static String issuanceId(SecretBody body) {
+    return new String(body.requiredString(ISSUANCE_ID));
   }
 
   private static BookHolder holder(Context ctx) {

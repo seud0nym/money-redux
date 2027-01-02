@@ -660,7 +660,9 @@ class SignInUnlockTest {
 
   private Resp finishRotate(JsonNode begun, String cookie) throws Exception {
     String key = begun.get("recoveryKey").asText();
-    return post("/api/book/rotate", json("lastGroup", key.substring(key.length() - 4)), cookie);
+    String id = begun.required("issuanceId").asText();
+    String group = key.substring(key.length() - 4);
+    return post("/api/book/rotate", json("issuanceId", id, "lastGroup", group), cookie);
   }
 
   @Test

@@ -391,6 +391,11 @@ public enum ErrorCode {
   /** Setup: the recovery key's last group typed back does not match. HTTP 400. */
   RECOVERY_NOT_CONFIRMED,
   /**
+   * Setup, encrypt or replace the recovery key: the recovery key confirmed is not the latest one
+   * made. Another window started the same change since, so this key was not used. HTTP 409.
+   */
+  RECOVERY_KEY_SUPERSEDED,
+  /**
    * Claiming the recovery key of a book an import made: the claim token is not this book's, or it
    * is void, because the key was confirmed or the book was locked since. *Show recovery key* still
    * shows it. HTTP 409.

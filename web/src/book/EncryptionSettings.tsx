@@ -27,6 +27,7 @@ import {
   useMachineKeyBusy,
   useStageKeyChange,
   useRemoveEncryption,
+  type IssuedKey,
   type RekeyDone,
 } from './useBook'
 
@@ -254,7 +255,7 @@ export function EncryptBook({ onCancel }: { onCancel?: () => void }) {
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
   const [tried, setTried] = useState(false)
-  const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  const [issued, setIssued] = useState<IssuedKey | null>(null)
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
@@ -265,7 +266,7 @@ export function EncryptBook({ onCancel }: { onCancel?: () => void }) {
         setPassword('')
         setAgain('')
         setTried(false)
-        setRecoveryKey(key)
+        setIssued(key)
         // The key now lives only in this component's state, not in the mutation cache.
         begin.reset()
       },
@@ -275,15 +276,15 @@ export function EncryptBook({ onCancel }: { onCancel?: () => void }) {
   return (
     <Stack gap="sm">
       <Title order={3}>{t(onCancel ? 'import.encrypt.title' : 'book.security.encryptTitle')}</Title>
-      {recoveryKey ? (
+      {issued ? (
         <ConfirmNewKey
-          recoveryKey={recoveryKey}
+          recoveryKey={issued.recoveryKey}
           submitLabel={t('book.security.encryptFinish')}
           pending={finish.isPending}
           error={rekeyFormError(finish.error)}
-          onConfirm={(lastGroup) => finish.mutate(lastGroup)}
+          onConfirm={(lastGroup) => finish.mutate({ issuanceId: issued.issuanceId, lastGroup })}
           onBack={() => {
-            setRecoveryKey(null)
+            setIssued(null)
             finish.reset()
           }}
         >
@@ -496,11 +497,9 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
   const begin = useBeginRotate()
   const finish = useFinishRotate()
   const [password, setPassword] = useState('')
-  const [begun, setBegun] = useState<{
-    recoveryKey: string
-    machineKeyDropped: boolean
-    signInUnlockDropped: boolean
-  } | null>(null)
+  const [begun, setBegun] = useState<
+    (IssuedKey & { machineKeyDropped: boolean; signInUnlockDropped: boolean }) | null
+  >(null)
   // The key is replaced even when its key file is still to be finished.
   const replaced =
     finish.isSuccess ||
@@ -530,7 +529,11 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
         pending={finish.isPending}
         error={rekeyFormError(finish.error)}
         onConfirm={(lastGroup) =>
-          finish.mutate({ lastGroup, machineKeyDropped: begun.machineKeyDropped })
+          finish.mutate({
+            issuanceId: begun.issuanceId,
+            lastGroup,
+            machineKeyDropped: begun.machineKeyDropped,
+          })
         }
         onBack={onDone}
       >

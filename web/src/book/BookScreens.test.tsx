@@ -27,6 +27,7 @@ import {
 // Synthetic values only: canary password and a made-up recovery key.
 const PASSWORD = 'CANARY_PASSWORD_9c1e'
 const KEY = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-ABCD-EFGH-JKMN-PQRS-TVWX-Z9Y8'
+const ISSUANCE = '7f0c1d52-synthetic-issuance'
 const HEX = 'ab'.repeat(32)
 const COPY_LEFT = /An unencrypted copy of this book is still beside it/
 
@@ -231,7 +232,7 @@ describe('SetupPage', () => {
   })
 
   it('shows the recovery key, downloads it under the fixed name, and needs its last group', async () => {
-    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, issuanceId: ISSUANCE } })
     post.mockResolvedValueOnce(refused('RECOVERY_NOT_CONFIRMED'))
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
     const blobs: Blob[] = []
@@ -281,7 +282,7 @@ describe('SetupPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Make the book' }))
     await waitFor(() =>
       expect(post).toHaveBeenLastCalledWith('/api/book/setup/encrypted', {
-        body: { lastGroup: 'z9y8' },
+        body: { issuanceId: ISSUANCE, lastGroup: 'z9y8' },
       }),
     )
     await waitFor(() =>
@@ -336,7 +337,7 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
   const NEW_PASSWORD = 'CANARY_NEW_PASSWORD_4b7f'
 
   it('encrypts a plain book after the recovery key is confirmed, and says what stays on the disk', async () => {
-    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, issuanceId: ISSUANCE } })
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
     const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', false))
     // Before anything is sent: the old plain copy may remain, and earlier backups are unencrypted.
@@ -355,7 +356,9 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     await userEvent.type(screen.getByLabelText(/last group of four/), 'z9y8')
     await userEvent.click(screen.getByRole('button', { name: 'Encrypt the book' }))
     await waitFor(() =>
-      expect(post).toHaveBeenLastCalledWith('/api/book/encrypt', { body: { lastGroup: 'z9y8' } }),
+      expect(post).toHaveBeenLastCalledWith('/api/book/encrypt', {
+        body: { issuanceId: ISSUANCE, lastGroup: 'z9y8' },
+      }),
     )
     await waitFor(() =>
       expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({
@@ -367,8 +370,20 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     expect(await screen.findByText('The book is now encrypted.')).toBeInTheDocument()
   })
 
+  it('says that a key another window has superseded was not used', async () => {
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, issuanceId: ISSUANCE } })
+    post.mockResolvedValueOnce(refused('RECOVERY_KEY_SUPERSEDED'))
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', false))
+    await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the password again'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.type(await screen.findByLabelText(/last group of four/), 'z9y8')
+    await userEvent.click(screen.getByRole('button', { name: 'Encrypt the book' }))
+    expect(await screen.findByText(/This recovery key was not used/)).toBeInTheDocument()
+  })
+
   it('reports a failed encryption after Settings remounts', async () => {
-    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, issuanceId: ISSUANCE } })
     let answer: (value: unknown) => void = () => {}
     post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
     function GatedSettings() {
@@ -412,7 +427,9 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
   })
 
   it('reports a new recovery key whose key file is pending after Settings remounts', async () => {
-    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, machineKeyDropped: true } })
+    post.mockResolvedValueOnce({
+      data: { recoveryKey: KEY, issuanceId: ISSUANCE, machineKeyDropped: true },
+    })
     let answer: (value: unknown) => void = () => {}
     post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
     function GatedSettings() {
@@ -479,7 +496,7 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
   })
 
   it('replaces the recovery key once the new one is confirmed', async () => {
-    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, issuanceId: ISSUANCE } })
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
     const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
     await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
@@ -492,7 +509,9 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     await userEvent.type(screen.getByLabelText(/last group of four/), 'Z9Y8')
     await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
     await waitFor(() =>
-      expect(post).toHaveBeenLastCalledWith('/api/book/rotate', { body: { lastGroup: 'Z9Y8' } }),
+      expect(post).toHaveBeenLastCalledWith('/api/book/rotate', {
+        body: { issuanceId: ISSUANCE, lastGroup: 'Z9Y8' },
+      }),
     )
     expect(await screen.findByText(/The recovery key is replaced/)).toBeInTheDocument()
   })
@@ -666,7 +685,7 @@ describe('SecuritySettings: machine key (D18.5)', () => {
 
   it('makes or revokes no machine key while a new recovery key waits to be confirmed', async () => {
     get.mockResolvedValue({ data: { present: true } })
-    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, issuanceId: ISSUANCE } })
     renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
     await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
     await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
@@ -690,7 +709,7 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     'lets a machine key be made once the new recovery key is %s, while the form stays',
     async (_, answer) => {
       get.mockResolvedValue({ data: { present: false } })
-      post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+      post.mockResolvedValueOnce({ data: { recoveryKey: KEY, issuanceId: ISSUANCE } })
       post.mockResolvedValueOnce(answer)
       renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
       await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
@@ -713,7 +732,9 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     [false, 'says nothing of the machine key when replacing the recovery key keeps it'],
   ])('machineKeyDropped %s: %s', async (machineKeyDropped) => {
     get.mockResolvedValue({ data: { present: true } })
-    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, machineKeyDropped } })
+    post.mockResolvedValueOnce({
+      data: { recoveryKey: KEY, issuanceId: ISSUANCE, machineKeyDropped },
+    })
     const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
     await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
     await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
@@ -730,14 +751,18 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     await userEvent.type(screen.getByLabelText(/last group of four/), 'Z9Y8')
     await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
     await waitFor(() => expect(client.getQueryData(['machine-key'])).toBe(!machineKeyDropped))
-    expect(post).toHaveBeenLastCalledWith('/api/book/rotate', { body: { lastGroup: 'Z9Y8' } })
+    expect(post).toHaveBeenLastCalledWith('/api/book/rotate', {
+      body: { issuanceId: ISSUANCE, lastGroup: 'Z9Y8' },
+    })
   })
 
   it.each([true, false])(
     'before the recovery key is replaced, says if sign-in passwords stop unlocking (%s)',
     async (signInUnlockDropped) => {
       get.mockResolvedValue({ data: { present: false } })
-      post.mockResolvedValueOnce({ data: { recoveryKey: KEY, signInUnlockDropped } })
+      post.mockResolvedValueOnce({
+        data: { recoveryKey: KEY, issuanceId: ISSUANCE, signInUnlockDropped },
+      })
       const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
       await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
       await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
@@ -780,9 +805,21 @@ describe('SecuritySettings: machine key (D18.5)', () => {
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       ),
     })
-    await act(() => result.current.mutateAsync({ lastGroup: 'Z9Y8', machineKeyDropped: false }))
+    await act(() =>
+      result.current.mutateAsync({
+        issuanceId: ISSUANCE,
+        lastGroup: 'Z9Y8',
+        machineKeyDropped: false,
+      }),
+    )
     expect(client.getQueryData(['machine-key'])).toBe(true)
-    await act(() => result.current.mutateAsync({ lastGroup: 'Z9Y8', machineKeyDropped: true }))
+    await act(() =>
+      result.current.mutateAsync({
+        issuanceId: ISSUANCE,
+        lastGroup: 'Z9Y8',
+        machineKeyDropped: true,
+      }),
+    )
     expect(client.getQueryData(['machine-key'])).toBe(false)
   })
 

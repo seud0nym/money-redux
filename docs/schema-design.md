@@ -2270,10 +2270,15 @@ the routes), with Settings → Security in the web:
   new password) or `POST /api/book/rotate/key` (the password typed again) returns the new recovery key, keeping the
   new data key and its wraps in memory only; `POST /api/book/encrypt` or `POST /api/book/rotate` takes its last group
   typed back (`RECOVERY_NOT_CONFIRMED`; `SETUP_NOT_STARTED` if nothing is pending, which a lock or a restart drops)
-  and runs the re-key. `POST /api/book/decrypt` takes the password and `confirmNotEncrypted: true`.
-  `POST /api/book/password` takes the current password or the recovery key, and the new password. The routes that
-  take the password are throttled like an unlock. A running import refuses a re-key with 409 `BOOK_BUSY` (the code
-  *Lock now* already uses), and the confirmed key stays pending so it can be tried again.
+  and runs the re-key. Each step 1 also answers a random `issuanceId`, which step 2 sends back (#314): only the
+  latest key made is pending, and two keys can end in the same group, so a window whose key another window has since
+  replaced gets `RECOVERY_KEY_SUPERSEDED` and the later change stays pending. The id is not secret, but it is never
+  logged. A request refused for its password, or a change that fails with the encrypted book still open, leaves a
+  pending rotation; a new password, once written, drops it, since its wraps were made with the old one.
+  `POST /api/book/decrypt` takes the password and `confirmNotEncrypted: true`. `POST /api/book/password` takes the
+  current password or the recovery key, and the new password. The routes that take the password are throttled like an
+  unlock. A running import refuses a re-key with 409 `BOOK_BUSY` (the code *Lock now* already uses), and the confirmed key
+  stays pending so it can be tried again.
 - **The re-key.** The book's WAL is checkpointed while it is still open (a failure there changes nothing), the
   state becomes `REKEYING` and every window is told, the book is closed, and `Rekey` runs. `<book>.rekey` is made
   owner-only and empty, and `VACUUM INTO` fills it through a read-only connection (`ConnectionFactory.vacuumInto`,
@@ -2379,6 +2384,7 @@ the routes), with Settings → Security in the web:
   | `BOOK_KEY_FILE_INVALID` | 409 | Key file unreadable, or it belongs to another book (salt differs): unlock with the recovery key |
   | `RECOVERY_KEY_INVALID` | 400 | Checksum wrong: a typing error, caught before any unlock attempt |
   | `RECOVERY_NOT_CONFIRMED` | 400 | The last group typed back does not match |
+  | `RECOVERY_KEY_SUPERSEDED` | 409 | Setup, encrypt or rotate, step 2: a later step 1 has replaced the key it confirms (D18.6) |
   | `BOOK_ENCRYPTED`, `BOOK_NOT_ENCRYPTED` | 409 | Encrypt, remove or change on a book in the wrong state |
   | `BOOK_REKEY_FAILED` | 500 | Encrypt, remove or rotate failed; the old book is in use, unchanged |
   | `BOOK_REKEY_PLAIN_COPY_LEFT` | 500 | As `BOOK_REKEY_FAILED`, for an encrypted book, but a plain copy of it is still beside it (D18.6) |
@@ -2431,8 +2437,9 @@ the routes), with Settings → Security in the web:
 - *Built (#272):* `POST /api/book/setup/key` takes the password and returns the recovery key, keeping the data key
   and wraps in memory only; `POST /api/book/setup/encrypted` takes the last group typed back (`RECOVERY_NOT_CONFIRMED`
   if it differs; case, spaces and the look-alikes I, L and O are forgiven) and then writes the key file and makes the
-  book; `POST /api/book/setup/plain` needs `confirmNotEncrypted: true`. The web keeps the recovery key in component
-  state only. The notice's *Encrypt* opens Settings → Security, where *Encrypt this book* follows D18.6 (#274).
+  book. The two are tied by an `issuanceId`, as for a re-key (D18.6, #314). `POST /api/book/setup/plain` needs
+  `confirmNotEncrypted: true`. The web keeps the recovery key in component state only. The notice's *Encrypt* opens
+  Settings → Security, where *Encrypt this book* follows D18.6 (#274).
 - *Built (#485):* setup without an import ends by asking for the book's name and base currency. It is a step of its
   own, after the file is made: `POST /api/book/new` writes the `book` row and the starter data (section 7) into the open
   book, all or nothing. While an open book has no `book` row, `newBook` is true in its state and every window shows this

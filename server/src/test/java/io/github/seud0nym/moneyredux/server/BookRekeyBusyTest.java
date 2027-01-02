@@ -87,9 +87,11 @@ class BookRekeyBusyTest {
               MnyImport.Confirmed.NONE);
       assertTrue(entered.await(10, TimeUnit.SECONDS));
 
-      char[] key = h.beginEncrypt(PasswordKey.utf8Nfc(PASSWORD));
+      BookHolder.Issued issued = h.beginEncrypt(PasswordKey.utf8Nfc(PASSWORD));
+      char[] key = issued.recoveryKey();
+      String id = issued.issuanceId();
       char[] last = Arrays.copyOfRange(key, key.length - 4, key.length);
-      ApiException busy = assertThrows(ApiException.class, () -> h.finishEncrypt(last.clone()));
+      ApiException busy = assertThrows(ApiException.class, () -> h.finishEncrypt(id, last.clone()));
       assertEquals(409, busy.status());
       assertEquals(ErrorCode.BOOK_BUSY, busy.code());
       assertStatus(BookState.UNLOCKED, false, h.status());
@@ -101,7 +103,7 @@ class BookRekeyBusyTest {
       BookStatus done = null;
       while (done == null) {
         try {
-          done = h.finishEncrypt(last.clone());
+          done = h.finishEncrypt(id, last.clone());
         } catch (ApiException e) {
           if (e.code() != ErrorCode.BOOK_BUSY || System.nanoTime() > deadline) {
             throw e;

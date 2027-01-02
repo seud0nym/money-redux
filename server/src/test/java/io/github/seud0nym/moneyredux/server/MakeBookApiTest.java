@@ -333,11 +333,11 @@ class MakeBookApiTest {
 
   private void setupEncrypted(String id) throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
-    String key =
-        ok(post("/api/book/setup/key", id, json("password", PASSWORD)))
-            .required("recoveryKey")
-            .asText();
-    ok(post("/api/book/setup/encrypted", id, json("lastGroup", key.substring(key.length() - 4))));
+    JsonNode begun = ok(post("/api/book/setup/key", id, json("password", PASSWORD)));
+    String key = begun.required("recoveryKey").asText();
+    String issuanceId = begun.required("issuanceId").asText();
+    String group = key.substring(key.length() - 4);
+    ok(post("/api/book/setup/encrypted", id, json("issuanceId", issuanceId, "lastGroup", group)));
   }
 
   private void name(String cookie, String id, String name) throws Exception {

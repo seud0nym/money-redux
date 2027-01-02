@@ -42,6 +42,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -189,10 +190,15 @@ public final class BookHolder implements AutoCloseable {
 
   /**
    * The second step of encrypting or rotating: the current data key (null for a plain book), the
-   * new one, its wraps, and the new recovery key's last group to type.
+   * new one, its wraps, the new recovery key's last group to type, and the issuance it confirms.
    */
   private record PendingRekey(
-      boolean rotate, byte[] oldKey, byte[] newKey, KeyFile keys, char[] lastGroup) {
+      boolean rotate,
+      byte[] oldKey,
+      byte[] newKey,
+      KeyFile keys,
+      char[] lastGroup,
+      String issuanceId) {
     void zero() {
       if (oldKey != null) {
         Arrays.fill(oldKey, (byte) 0);
@@ -203,11 +209,19 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * The first step of a rotation: the new recovery key in its grouped form, which the caller
-   * zeroes, whether the book's machine key stops working once it is finished, and whether anyone's
-   * sign-in password then stops unlocking the book.
+   * A new recovery key that is still to be confirmed: the key in its grouped form, which the caller
+   * zeroes, and the id of this issuance. The second step gives the id back, so that it finishes the
+   * change whose key was shown with it, never a later one (another window's). The id is random and
+   * tells nothing of the key; it is never logged.
    */
-  record Rotation(char[] recoveryKey, boolean machineKeyDropped, boolean signInUnlockDropped) {}
+  record Issued(char[] recoveryKey, String issuanceId) {}
+
+  /**
+   * The first step of a rotation: the new recovery key, whether the book's machine key stops
+   * working once it is finished, and whether anyone's sign-in password then stops unlocking the
+   * book.
+   */
+  record Rotation(Issued issued, boolean machineKeyDropped, boolean signInUnlockDropped) {}
 
   /** See {@link #machineKeysFrom}. Set once, before the holder is served. */
   private volatile Supplier<List<byte[]>> machineKeySource = List::of;
@@ -270,8 +284,11 @@ public final class BookHolder implements AutoCloseable {
   /** A data key unwrapped from the key file, checked to open this book, with that key file. */
   private record Unwrapped(KeyFile keys, byte[] dataKey) {}
 
-  /** The second step of an encrypted setup: the new data key, its wraps and the group to type. */
-  private record PendingSetup(byte[] dataKey, KeyFile keys, char[] lastGroup) {
+  /**
+   * The second step of an encrypted setup: the new data key, its wraps, the group to type and the
+   * issuance it confirms.
+   */
+  private record PendingSetup(byte[] dataKey, KeyFile keys, char[] lastGroup, String issuanceId) {
     void zero() {
       Arrays.fill(dataKey, (byte) 0);
       Arrays.fill(lastGroup, '\0');
@@ -1000,23 +1017,24 @@ public final class BookHolder implements AutoCloseable {
 
   /**
    * Setup's first step: makes the data key and wraps it with {@code password} (Argon2id), holds
-   * both until {@link #finishEncryptedSetup}, and returns the recovery key in its grouped form,
-   * which the caller zeroes. A setup already pending is replaced.
+   * both until {@link #finishEncryptedSetup}, and returns the recovery key, which the caller
+   * zeroes. A setup already pending is replaced, and its issuance can no longer be confirmed.
    *
    * @throws ApiException 409 {@code BOOK_EXISTS}
    */
-  char[] beginEncryptedSetup(byte[] password) {
+  Issued beginEncryptedSetup(byte[] password) {
     attempts.lock();
     try {
       requireNoBook();
-      dropPending();
       byte[] dataKey = BookUnlock.newDataKey();
       try {
         KeyFile keys = KeyFile.create(dataKey, password);
         char[] formatted = RecoveryKey.format(dataKey);
         char[] last = Arrays.copyOfRange(formatted, formatted.length - 4, formatted.length);
-        pending = new PendingSetup(dataKey, keys, last);
-        return formatted;
+        String issuanceId = newIssuanceId();
+        dropPending();
+        pending = new PendingSetup(dataKey, keys, last, issuanceId);
+        return new Issued(formatted, issuanceId);
       } catch (RuntimeException e) {
         Arrays.fill(dataKey, (byte) 0);
         throw e;
@@ -1030,19 +1048,19 @@ public final class BookHolder implements AutoCloseable {
    * Setup's second step: once the recovery key's last group is typed back, writes the key file and
    * makes the book, encrypted from its first byte, then opens it.
    *
+   * @param issuanceId the one {@link #beginEncryptedSetup} returned with the key
    * @throws ApiException 400 {@code RECOVERY_NOT_CONFIRMED} (the setup stays pending), 409 {@code
-   *     BOOK_EXISTS} or {@code SETUP_NOT_STARTED}, 500 {@code INTERNAL_ERROR}
+   *     BOOK_EXISTS}, {@code SETUP_NOT_STARTED} or {@code RECOVERY_KEY_SUPERSEDED} (a later setup
+   *     is pending, and stays so), 500 {@code INTERNAL_ERROR}
    */
-  BookStatus finishEncryptedSetup(char[] lastGroup) {
+  BookStatus finishEncryptedSetup(String issuanceId, char[] lastGroup) {
     attempts.lock();
     try {
       requireNoBook();
       if (pending == null) {
         throw conflict(ErrorCode.SETUP_NOT_STARTED);
       }
-      if (!sameGroup(lastGroup, pending.lastGroup())) {
-        throw new ApiException(400, ErrorCode.RECOVERY_NOT_CONFIRMED, Map.of());
-      }
+      requireConfirmed(issuanceId, lastGroup, pending.issuanceId(), pending.lastGroup());
       prepareLockedFolder();
       try {
         // The wraps first: a book never exists without the file that opens it.
@@ -1518,19 +1536,18 @@ public final class BookHolder implements AutoCloseable {
 
   /**
    * Encrypt this book, step 1: makes a new data key and wraps it with {@code password}, holds both
-   * until {@link #finishEncrypt}, and returns the recovery key in its grouped form, which the
-   * caller zeroes. A change already pending is replaced.
+   * until {@link #finishEncrypt}, and returns the recovery key, which the caller zeroes. A change
+   * already pending is replaced, and its issuance can no longer be confirmed.
    *
    * @throws ApiException 409 {@code BOOK_ENCRYPTED} or {@code NO_BOOK}, 423 {@code BOOK_LOCKED}
    */
-  char[] beginEncrypt(byte[] password) {
+  Issued beginEncrypt(byte[] password) {
     attempts.lock();
     try {
       requireOpen();
       if (encrypted) {
         throw conflict(ErrorCode.BOOK_ENCRYPTED);
       }
-      dropRekeyPending();
       byte[] newKey = BookUnlock.newDataKey();
       try {
         return pendRekey(false, null, newKey, KeyFile.create(newKey, password));
@@ -1548,14 +1565,16 @@ public final class BookHolder implements AutoCloseable {
    * into an encrypted file, verifies it and swaps it in (state {@code REKEYING} meanwhile), then
    * opens it.
    *
+   * @param issuanceId the one {@link #beginEncrypt} returned with the key
    * @throws ApiException 400 {@code RECOVERY_NOT_CONFIRMED} (the change stays pending), 409 {@code
-   *     SETUP_NOT_STARTED}, {@code BOOK_ENCRYPTED}, {@code NO_BOOK} or {@code BOOK_BUSY} (an import
-   *     is running), 423 {@code BOOK_LOCKED}, 500 {@code BOOK_REKEY_FAILED} (the old book is open,
-   *     unchanged), {@code BOOK_REKEY_KEY_FILE_PENDING} (the change is made and the book open) or
-   *     {@code INTERNAL_ERROR}
+   *     SETUP_NOT_STARTED}, {@code RECOVERY_KEY_SUPERSEDED} (a later change is pending, and stays
+   *     so), {@code BOOK_ENCRYPTED}, {@code NO_BOOK} or {@code BOOK_BUSY} (an import is running),
+   *     423 {@code BOOK_LOCKED}, 500 {@code BOOK_REKEY_FAILED} (the old book is open, unchanged),
+   *     {@code BOOK_REKEY_KEY_FILE_PENDING} (the change is made and the book open) or {@code
+   *     INTERNAL_ERROR}
    */
-  BookStatus finishEncrypt(char[] lastGroup) {
-    return finishRekey(false, lastGroup);
+  BookStatus finishEncrypt(String issuanceId, char[] lastGroup) {
+    return finishRekey(false, issuanceId, lastGroup);
   }
 
   /**
@@ -1565,7 +1584,8 @@ public final class BookHolder implements AutoCloseable {
    * file holds the key that opens the current one; if not, the answer says that the machine key
    * will stop working, so the user knows before step 2. So it does if anyone's sign-in password
    * unlocks the book: their wraps can be made only from their passwords, so they go. Throttled like
-   * an unlock.
+   * an unlock. A rotation already pending is replaced, but only by a new one: a refused request
+   * leaves it.
    *
    * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
    *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID}, 423 {@code
@@ -1578,7 +1598,6 @@ public final class BookHolder implements AutoCloseable {
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
       }
-      dropRekeyPending();
       throttle(client, exempt);
       Unwrapped found = unwrapChecked(password, client, exempt);
       byte[] oldKey = found.dataKey();
@@ -1642,14 +1661,14 @@ public final class BookHolder implements AutoCloseable {
    *     change stays pending: a plain copy an earlier removal of encryption left could not be
    *     deleted)
    */
-  BookStatus finishRotate(char[] lastGroup) {
-    return finishRekey(true, lastGroup);
+  BookStatus finishRotate(String issuanceId, char[] lastGroup) {
+    return finishRekey(true, issuanceId, lastGroup);
   }
 
   /**
    * Removes the book's encryption: the password typed again unwraps the data key, the book is
    * copied into a plain file, verified and swapped in, and the key file is deleted last. Throttled
-   * like an unlock.
+   * like an unlock. A pending rotation is dropped only if the book is no longer open and encrypted.
    *
    * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
    *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING}, {@code BOOK_KEY_FILE_INVALID} or {@code
@@ -1664,7 +1683,6 @@ public final class BookHolder implements AutoCloseable {
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
       }
-      dropRekeyPending();
       throttle(client, exempt);
       byte[] oldKey = unwrapChecked(password, client, exempt).dataKey();
       try {
@@ -1672,6 +1690,11 @@ public final class BookHolder implements AutoCloseable {
         return rekey(oldKey, null, null, Code.BOOK_DECRYPTED);
       } finally {
         Arrays.fill(oldKey, (byte) 0);
+        // Refused, or failed with the encrypted book open again: another window's rotation of it is
+        // still good.
+        if (state != BookState.UNLOCKED || !encrypted) {
+          dropRekeyPending();
+        }
       }
     } finally {
       attempts.unlock();
@@ -1707,8 +1730,6 @@ public final class BookHolder implements AutoCloseable {
         // Startup recovery could otherwise replace the password wraps written here.
         throw internal();
       }
-      // A rotation's pending wraps were made with the password that is being replaced.
-      dropRekeyPending();
       throttle(client, exempt);
       KeyFile keys;
       byte[] dataKey;
@@ -1728,6 +1749,9 @@ public final class BookHolder implements AutoCloseable {
           replaceKeyFile(keys, keys.withPasswordWrap(KeyFile.PASSWORD, newPassword, dataKey));
         }
         keyFileUnchecked = false;
+        // A rotation's pending wraps were made with the password just replaced: it is dropped, but
+        // only once the key file is written, so a refused request or a failed write leaves it.
+        dropRekeyPending();
       } finally {
         Arrays.fill(dataKey, (byte) 0);
       }
@@ -2469,16 +2493,42 @@ public final class BookHolder implements AutoCloseable {
 
   // ---- re-key, inside --------------------------------------------------------------------------
 
-  /** Holds a new data key and its wraps until its recovery key is confirmed; returns the key. */
-  private char[] pendRekey(boolean rotate, byte[] oldKey, byte[] newKey, KeyFile keys) {
+  /**
+   * Holds a new data key and its wraps until its recovery key is confirmed, in place of any change
+   * already pending; returns the key.
+   */
+  private Issued pendRekey(boolean rotate, byte[] oldKey, byte[] newKey, KeyFile keys) {
     char[] formatted = RecoveryKey.format(newKey);
     char[] last = Arrays.copyOfRange(formatted, formatted.length - 4, formatted.length);
-    rekeyPending = new PendingRekey(rotate, oldKey, newKey, keys, last);
-    return formatted;
+    String issuanceId = newIssuanceId();
+    dropRekeyPending();
+    rekeyPending = new PendingRekey(rotate, oldKey, newKey, keys, last, issuanceId);
+    return new Issued(formatted, issuanceId);
+  }
+
+  /** Random, not counted, so that an id from before a restart never matches one made after it. */
+  private static String newIssuanceId() {
+    return UUID.randomUUID().toString();
+  }
+
+  /**
+   * Step 2 of a setup, an encrypt or a rotation: the key it confirms is the pending one, and its
+   * last group was typed back. The issuance is checked first: two keys can end in the same group.
+   *
+   * @throws ApiException 409 {@code RECOVERY_KEY_SUPERSEDED}, 400 {@code RECOVERY_NOT_CONFIRMED}
+   */
+  private static void requireConfirmed(
+      String issuanceId, char[] typed, String pendingId, char[] pendingGroup) {
+    if (!pendingId.equals(issuanceId)) {
+      throw conflict(ErrorCode.RECOVERY_KEY_SUPERSEDED);
+    }
+    if (!sameGroup(typed, pendingGroup)) {
+      throw new ApiException(400, ErrorCode.RECOVERY_NOT_CONFIRMED, Map.of());
+    }
   }
 
   /** Step 2 of encrypting or rotating: the last group typed back, then the re-key. */
-  private BookStatus finishRekey(boolean rotate, char[] lastGroup) {
+  private BookStatus finishRekey(boolean rotate, String issuanceId, char[] lastGroup) {
     attempts.lock();
     try {
       requireOpen();
@@ -2489,9 +2539,7 @@ public final class BookHolder implements AutoCloseable {
       if (p == null || p.rotate() != rotate) {
         throw conflict(ErrorCode.SETUP_NOT_STARTED);
       }
-      if (!sameGroup(lastGroup, p.lastGroup())) {
-        throw new ApiException(400, ErrorCode.RECOVERY_NOT_CONFIRMED, Map.of());
-      }
+      requireConfirmed(issuanceId, lastGroup, p.issuanceId(), p.lastGroup());
       // Before anything is tried: the confirmed key stays pending, to be used again.
       requireNoPlainCopyLeft();
       BookStatus done;

@@ -20,6 +20,7 @@ import { useChosenBook } from './ChosenPlace'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import {
   type BookList,
+  type IssuedKey,
   Secret,
   STRONG_PASSWORD_LENGTH,
   useBeginSetup,
@@ -51,7 +52,7 @@ export function SetupPage({
   onImportStarted?: (claimToken: string | null) => void
 }) {
   const { t } = useTranslation()
-  const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  const [issued, setIssued] = useState<IssuedKey | null>(null)
   const blocked = useSecretsBlocked()
   const run = useImportInfo().data?.status?.state
   // Undefined until the user chooses: then the server's import decides.
@@ -59,7 +60,7 @@ export function SetupPage({
   const [restoring, setRestoring] = useState(false)
   const showImport = run === 'RUNNING' || (importing ?? run === 'FAILED')
 
-  if (showImport && !recoveryKey && !blocked) {
+  if (showImport && !issued && !blocked) {
     return (
       <ImportPage
         onUploading={onImportUploading}
@@ -68,7 +69,7 @@ export function SetupPage({
       />
     )
   }
-  if (restoring && !recoveryKey && !blocked) {
+  if (restoring && !issued && !blocked) {
     return (
       <Stack gap="md" maw={560}>
         <Title order={1}>{t('book.backup.restoreTitle')}</Title>
@@ -78,12 +79,12 @@ export function SetupPage({
   }
   return (
     <Stack gap="md" maw={560}>
-      <Title order={1}>{recoveryKey ? t('book.setup.keyTitle') : t('book.setup.title')}</Title>
-      {recoveryKey ? (
-        <ConfirmKey recoveryKey={recoveryKey} onBack={() => setRecoveryKey(null)} />
+      <Title order={1}>{issued ? t('book.setup.keyTitle') : t('book.setup.title')}</Title>
+      {issued ? (
+        <ConfirmKey issued={issued} onBack={() => setIssued(null)} />
       ) : (
         <ChoosePassword
-          onKey={setRecoveryKey}
+          onKey={setIssued}
           onImport={() => setImporting(true)}
           onRestore={() => setRestoring(true)}
         />
@@ -97,7 +98,7 @@ function ChoosePassword({
   onImport,
   onRestore,
 }: {
-  onKey: (key: string) => void
+  onKey: (key: IssuedKey) => void
   onImport: () => void
   onRestore: () => void
 }) {
@@ -293,7 +294,7 @@ function PlaceChoice({ books, disabled }: { books: BookList; disabled: boolean }
   )
 }
 
-function ConfirmKey({ recoveryKey, onBack }: { recoveryKey: string; onBack: () => void }) {
+function ConfirmKey({ issued, onBack }: { issued: IssuedKey; onBack: () => void }) {
   const { t } = useTranslation()
   const finish = useFinishSetup()
   const [lastGroup, setLastGroup] = useState('')
@@ -301,14 +302,14 @@ function ConfirmKey({ recoveryKey, onBack }: { recoveryKey: string; onBack: () =
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!lastGroup.trim()) return
-    finish.mutate(lastGroup.trim())
+    finish.mutate({ issuanceId: issued.issuanceId, lastGroup: lastGroup.trim() })
   }
 
   return (
     <form onSubmit={submit} noValidate autoComplete="off">
       <Stack gap="md">
         <Text>{t('book.setup.keyIntro')}</Text>
-        <RecoveryKeyView recoveryKey={recoveryKey} />
+        <RecoveryKeyView recoveryKey={issued.recoveryKey} />
         <Text size="sm">{t('book.lost')}</Text>
         {finish.error && (
           <Alert color="red" role="alert">
