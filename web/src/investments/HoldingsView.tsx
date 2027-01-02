@@ -60,7 +60,7 @@ export function HoldingsView({ uid }: { uid: string }) {
       {value}
     </Table.Th>
   )
-  const held = account.holdings.filter((h) => h.quantityE8 !== 0)
+  const held = account.holdings.filter((h) => h.quantityE8 !== '0')
   const unknown = held.filter((h) => h.unrealisedGainCents == null)
 
   return (

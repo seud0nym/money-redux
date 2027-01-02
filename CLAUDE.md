@@ -39,7 +39,8 @@ non-negotiable.
   `_cents` (minor units), quantities `_e8` in the app and `_e6` in staging, prices `_e10` in the app and `_micros`
   in staging, interest rates `_e6`, exchange rates `_e12`. Never use floating point for money, in Java, SQL or
   TypeScript. Never multiply two scaled values in SQL: SQLite silently turns an overflowing integer product into
-  a float. Do it in Java with exact arithmetic.
+  a float. Do it in Java with exact arithmetic. In the API, quantities and prices are strings
+  (`docs/architecture.md`, Large numbers).
 - **SQLite, `STRICT` tables, WAL mode**, one database file for each book, encrypted by default (SQLCipher 4, through
   sqlite-jdbc-crypt). The file must be on local disk.
 - **There can be several books.** A request says which one it is for, and on a server only the people on a book's list

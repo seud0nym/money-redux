@@ -8,6 +8,7 @@ describe('formatScaled', () => {
   })
 
   it('keeps every digit of a large value, which a float would round', () => {
+    expect(formatScaled('9007199254740993', 10, 'en-US', 2, 10)).toBe('900,719.9254740993')
     expect(formatScaled(9007199254740993n, 10, 'en-US', 2, 10)).toBe('900,719.9254740993')
   })
 

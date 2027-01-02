@@ -1,4 +1,10 @@
-import { formatAmountInput, formatFigureInput, parseAmount } from './amount'
+import {
+  formatAmountInput,
+  formatFigureInput,
+  parseAmount,
+  parseScaled,
+  MAX_SCALED,
+} from './amount'
 
 describe('parseAmount: blank and invalid', () => {
   it.each(['', '   ', '-', '.', '+', '()', 'abc', '12abc', '$12.50', '1.2.3', '12..5', '1e3'])(
@@ -88,6 +94,20 @@ describe('parseAmount: en-US', () => {
   it('works with three fraction digits', () => {
     expect(parseAmount('1.5', 3, 'en-US')).toBe(1500)
     expect(parseAmount('1.2345', 3, 'en-US')).toBeNull()
+  })
+})
+
+describe('parseScaled', () => {
+  it('reads a quantity or price past 2^53 exactly, up to 64 bits', () => {
+    expect(parseScaled('900,719.9254740993', 10, 'en-US')).toBe(9007199254740993n)
+    expect(parseScaled('(900719.9254740993)', 10, 'en-US')).toBe(-9007199254740993n)
+    expect(parseScaled('92233720368.54775807', 8, 'en-US')).toBe(MAX_SCALED)
+    expect(parseScaled('92233720368.54775808', 8, 'en-US')).toBeNull()
+  })
+
+  it('refuses what parseAmount does', () => {
+    expect(parseScaled('', 8, 'en-US')).toBeNull()
+    expect(parseScaled('0.123456789', 8, 'en-US')).toBeNull()
   })
 })
 

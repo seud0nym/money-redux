@@ -1,6 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.javalin.openapi.OpenApiNullable;
+import io.javalin.openapi.OpenApiPropertyType;
 
 /**
  * One transaction in {@code GET /api/accounts/{uid}/investment-transactions}. Its amounts and
@@ -33,8 +35,14 @@ public record InvestmentTxnRow(
     @OpenApiNullable String securityCurrency,
     String clearedState,
     boolean voided,
-    @OpenApiNullable Long quantityE8,
-    @OpenApiNullable Long priceE10,
+    @OpenApiPropertyType(definedBy = String.class)
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        @OpenApiNullable
+        Long quantityE8,
+    @OpenApiPropertyType(definedBy = String.class)
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        @OpenApiNullable
+        Long priceE10,
     @OpenApiNullable Long commissionCents,
     @OpenApiNullable Long totalCents,
     boolean splitAdjusted,

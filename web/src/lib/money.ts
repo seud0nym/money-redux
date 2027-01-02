@@ -42,7 +42,7 @@ export function formatMoney(
  * units (`digits`), and up to two decimals more.
  */
 export function formatUnitPrice(
-  priceE10: bigint | number,
+  priceE10: bigint | number | string,
   currency: string,
   digits: number,
   locale?: string,

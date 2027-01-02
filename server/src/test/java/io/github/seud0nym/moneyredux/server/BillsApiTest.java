@@ -1629,7 +1629,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     String s = richBill(a);
     long reviewed = billVersion(s);
 
-    for (long wrong : new long[] {reviewed ^ 1, -1, Long.MAX_VALUE}) {
+    for (long wrong : new long[] {reviewed ^ 1, -1, (1L << 53) - 1}) {
       assertRefusedAsChanged(s, "2025-01-05", wrong);
     }
   }

@@ -62,8 +62,8 @@ function txn(uid: string, over: Record<string, unknown> = {}) {
     securityCurrency: 'USD',
     clearedState: 'uncleared',
     voided: false,
-    quantityE8: 1_000_000_000,
-    priceE10: 50_000_000_000 as number | null,
+    quantityE8: '1000000000',
+    priceE10: '50000000000' as string | null,
     commissionCents: null,
     totalCents: 5000,
     splitAdjusted: false,
@@ -283,8 +283,8 @@ describe('a new investment transaction', () => {
       postedOn: '2026-12-28',
       activity: 'buy',
       securityUid: 's-1',
-      quantityE8: 3_500_000_000,
-      priceE10: 3_500_000_000_000,
+      quantityE8: '3500000000',
+      priceE10: '3500000000000',
       priceCurrencyCode: 'USD',
       commissionCents: 1250,
       totalCents: 1_226_250,
@@ -307,7 +307,7 @@ describe('a new investment transaction', () => {
     expect(field('Price')).toHaveValue('33.3333333333')
     expect(field('Total')).toHaveValue('100')
     await userEvent.click(button('Save'))
-    expect(sent('POST').body).toMatchObject({ priceE10: 333_333_333_333, totalCents: 10000 })
+    expect(sent('POST').body).toMatchObject({ priceE10: '333333333333', totalCents: 10000 })
   })
 
   it('has its cash go to another account, or the investment account itself when none is linked', async () => {
@@ -468,7 +468,7 @@ describe('one that is there', () => {
     ])
     expect(body).toMatchObject({
       uid: null,
-      quantityE8: 2_000_000_000,
+      quantityE8: '2000000000',
       totalCents: 10000,
       cashAccountUid: null,
       memo: 'CANARY_MEMO',

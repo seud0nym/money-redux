@@ -35,9 +35,6 @@ final class StatementsHandler {
   /** The most transactions one request ticks, and the most it unticks. */
   static final int MAX_TICKS = 10_000;
 
-  /** The largest amount accepted, either sign: a JavaScript number holds it exactly. */
-  static final long MAX_CENTS = (1L << 53) - 1;
-
   private static final String VERSION_DESCRIPTION =
       "The statement's version read; a stale one is refused with STALE";
 
@@ -438,13 +435,13 @@ final class StatementsHandler {
   private static StatementInput details(Context ctx) {
     RequestBody body = RequestBody.read(ctx, DETAIL_FIELDS);
     Long minimum = body.optionalLong("minimumPaymentCents");
-    if (minimum != null && (minimum < 0 || minimum > MAX_CENTS)) {
+    if (minimum != null && minimum < 0) {
       throw RequestBody.badRequest("minimumPaymentCents");
     }
     return new StatementInput(
         body.requiredDate("statementOn"),
-        cents(body, "openingBalanceCents", "openingBalanceCents"),
-        cents(body, "closingBalanceCents", "closingBalanceCents"),
+        body.requiredLong("openingBalanceCents"),
+        body.requiredLong("closingBalanceCents"),
         body.requiredString("currencyCode"),
         minimum,
         body.given("paymentDueOn") ? body.requiredDate("paymentDueOn") : null,
@@ -457,21 +454,13 @@ final class StatementsHandler {
     if (e == null) {
       return null;
     }
-    long amount = cents(e, "amountCents", field + ".amountCents");
+    long amount = e.requiredLong("amountCents");
     if (amount == 0) {
       // Taking the amount out is leaving the whole entry out.
       throw RequestBody.badRequest(field + ".amountCents");
     }
     return new StatementEntryInput(
         amount, e.requiredDate("postedOn"), e.optionalString("categoryUid"));
-  }
-
-  private static long cents(RequestBody body, String field, String at) {
-    long v = body.requiredLong(field);
-    if (v < -MAX_CENTS || v > MAX_CENTS) {
-      throw RequestBody.badRequest(at);
-    }
-    return v;
   }
 
   private static List<String> uids(RequestBody body, String field) {

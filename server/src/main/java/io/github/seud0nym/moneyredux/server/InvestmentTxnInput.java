@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.javalin.openapi.OpenApiNullable;
+import io.javalin.openapi.OpenApiPropertyType;
 import io.javalin.openapi.OpenApiRequired;
 
 /**
@@ -37,8 +38,8 @@ public record InvestmentTxnInput(
     @OpenApiRequired String postedOn,
     @OpenApiRequired String activity,
     @OpenApiNullable String securityUid,
-    @OpenApiNullable Long quantityE8,
-    @OpenApiNullable Long priceE10,
+    @OpenApiPropertyType(definedBy = String.class) @OpenApiNullable Long quantityE8,
+    @OpenApiPropertyType(definedBy = String.class) @OpenApiNullable Long priceE10,
     @OpenApiNullable String priceCurrencyCode,
     @OpenApiNullable Long commissionCents,
     @OpenApiNullable Long totalCents,

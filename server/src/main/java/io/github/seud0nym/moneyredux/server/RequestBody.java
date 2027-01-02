@@ -5,22 +5,32 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import io.javalin.http.Context;
-import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * The one strict reader for a JSON request body, used by every write endpoint. It refuses anything
  * but {@code application/json} (415). A body that is not exactly one JSON object, has content after
  * it, gives a property twice or holds an unknown property is a {@code BAD_REQUEST} with field
  * {@code body}. Field readers name the field's path (such as {@code splits[1].amountCents}) and
- * never echo a value. Integers must be JSON integers within a long: {@code 1.5}, {@code 1.0} and
- * {@code "150"} are refused rather than rounded or converted. The parser's exceptions can quote the
+ * never echo a value. Integers must be JSON integers that a JavaScript number holds exactly ({@link
+ * #MAX_INTEGER}): {@code 1.5}, {@code 1.0} and {@code "150"} are refused rather than rounded or
+ * converted. Quantities and prices, which can be larger, are decimal strings instead ({@link
+ * #optionalScaled}; docs/architecture.md, Large numbers). The parser's exceptions can quote the
  * body, so they are dropped: never logged or returned.
  */
 final class RequestBody {
+
+  /**
+   * The largest JSON integer accepted, either sign: 2^53 - 1, as a JavaScript number is a double.
+   */
+  static final long MAX_INTEGER = (1L << 53) - 1;
+
+  /** An integer as {@link Long#toString(long)} writes it, so that each has one form. */
+  private static final Pattern INTEGER = Pattern.compile("0|-?[1-9][0-9]{0,18}");
 
   private static final ObjectMapper MAPPER =
       JsonMapper.builder()
@@ -103,7 +113,7 @@ final class RequestBody {
     return v;
   }
 
-  /** A required JSON integer within a long. */
+  /** A required JSON integer, at most {@link #MAX_INTEGER} either sign. */
   long requiredLong(String field) {
     Object v = map.get(field);
     if (v == null) {
@@ -112,10 +122,39 @@ final class RequestBody {
     return integer(v, at(field));
   }
 
-  /** A JSON integer within a long, or null when absent or null. */
+  /** A JSON integer, at most {@link #MAX_INTEGER} either sign, or null when absent or null. */
   Long optionalLong(String field) {
     Object v = map.get(field);
     return v == null ? null : integer(v, at(field));
+  }
+
+  /** A required quantity or price, as {@link #optionalScaled}. */
+  long requiredScaled(String field) {
+    Long v = optionalScaled(field);
+    if (v == null) {
+      throw badRequest(at(field));
+    }
+    return v;
+  }
+
+  /**
+   * A quantity (x 10^8) or price (x 10^10), or null when absent or null: any long, as a string of
+   * decimal digits, because these can be larger than a JSON integer can be in JavaScript.
+   */
+  Long optionalScaled(String field) {
+    String v = optionalString(field);
+    if (v == null) {
+      return null;
+    }
+    if (!INTEGER.matcher(v).matches()) {
+      throw badRequest(at(field));
+    }
+    try {
+      return Long.valueOf(v);
+    } catch (NumberFormatException _) {
+      // Nineteen digits can still be past a long. The exception quotes the value: not kept.
+      throw badRequest(at(field));
+    }
   }
 
   /** A boolean, or null when absent or null. */
@@ -195,16 +234,13 @@ final class RequestBody {
     return path + field;
   }
 
-  /** A JSON integer within a long: Jackson reads integers as Integer, Long or BigInteger. */
+  /** Jackson reads integers as Integer, Long or, past a long, BigInteger. */
   private static long integer(Object v, String at) {
     if (v instanceof Integer i) {
       return i;
     }
-    if (v instanceof Long l) {
+    if (v instanceof Long l && l >= -MAX_INTEGER && l <= MAX_INTEGER) {
       return l;
-    }
-    if (v instanceof BigInteger b && b.bitLength() < Long.SIZE) {
-      return b.longValueExact();
     }
     throw badRequest(at);
   }

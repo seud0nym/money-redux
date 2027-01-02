@@ -39,3 +39,4 @@ Run `mvn -B compile -pl server -am` once (or point `OPENAPI_JSON` at a running s
   Change the server first; the types follow from the build.
 - **Brand.** The logo and favicon are read from `docs/brand/` through the `@brand` alias; nothing is copied.
 - **Money.** Never floating point; format with `Intl` by user locale and currency.
+  Quantities and prices arrive as strings of digits: use `BigInt`, never `Number` (`docs/architecture.md`, Large numbers).

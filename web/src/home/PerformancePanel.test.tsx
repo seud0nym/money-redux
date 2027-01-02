@@ -25,10 +25,10 @@ const sec = (name: string, gainE6: number | null, over: Partial<Security> = {}):
   securityName: name,
   symbol: null,
   currency: 'USD',
-  quantityE8: 100000000,
+  quantityE8: '100000000',
   marketValueCents: 100,
   costBasisCents: 100,
-  averageCostE10: 12345000000,
+  averageCostE10: '12345000000',
   gainE6,
   shareE6: 100000,
   leftOut: null,
@@ -89,7 +89,7 @@ describe('investment performance panel', () => {
     serve(
       portfolio([
         sec('Canary Middle', 1000),
-        sec('Canary Loser', -45000, { averageCostE10: 50000000000 }),
+        sec('Canary Loser', -45000, { averageCostE10: '50000000000' }),
         sec('Canary Winner', 123000),
       ]),
     )
@@ -120,12 +120,13 @@ describe('investment performance panel', () => {
   })
 
   it.each([
-    ['USD', 123456789012, 'Average cost $12.3457 per unit'],
-    ['JPY', 1000000000000, 'Average cost ¥100 per unit'],
-    ['JPY', 1234500000000, 'Average cost ¥123.45 per unit'],
-    ['EUR', 25000000000, 'Average cost €2.50 per unit'],
-    ['IQD', 15000000000, 'Average cost IQD 1.500 per unit'],
-  ])("formats a %s average cost of %i in the security's currency", async (currency, cost, text) => {
+    ['USD', '123456789012', 'Average cost $12.3457 per unit'],
+    ['JPY', '1000000000000', 'Average cost ¥100 per unit'],
+    ['JPY', '1234500000000', 'Average cost ¥123.45 per unit'],
+    ['EUR', '25000000000', 'Average cost €2.50 per unit'],
+    ['IQD', '15000000000', 'Average cost IQD 1.500 per unit'],
+    ['IQD', '9007199250000001', 'Average cost IQD 900,719.925 per unit'],
+  ])("formats a %s average cost of %s in the security's currency", async (currency, cost, text) => {
     serve(portfolio([sec('Canary Only', 1000, { currency, averageCostE10: cost })]))
     const { container } = renderPanels()
     await screen.findByText('Canary Only')
@@ -181,7 +182,7 @@ describe('investment performance panel', () => {
         unknown('Canary One'),
         unknown('Canary Short', {
           currency: 'EUR',
-          quantityE8: -100000000,
+          quantityE8: '-100000000',
           leftOut: 'OTHER_CURRENCY',
         }),
       ]),

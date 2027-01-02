@@ -19,7 +19,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
-import { parseAmount } from '../lib/amount'
+import { parseScaled } from '../lib/amount'
 import { Amount, UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
 import { CollapseAllButton, CollapseButton } from '../app/CollapseButton'
 import classes from '../app/listTable.module.css'
@@ -73,14 +73,19 @@ function PriceForm({ holding, onClose }: { holding: Holding; onClose: () => void
   const [invalid, setInvalid] = useState(false)
 
   const submit = () => {
-    const priceE10 = parseAmount(price, 10, locale)
+    const priceE10 = parseScaled(price, 10, locale)
     if (priceE10 === null || !asOf) {
       setInvalid(true)
       return
     }
     setInvalid(false)
     put.mutate(
-      { securityUid: holding.securityUid, asOf, priceE10, currencyCode: currency },
+      {
+        securityUid: holding.securityUid,
+        asOf,
+        priceE10: priceE10.toString(),
+        currencyCode: currency,
+      },
       { onSuccess: onClose },
     )
   }

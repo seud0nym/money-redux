@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 import { webCommit } from '../about/webCommit'
 import { api, sessionMiddleware } from './client'
+import { formatScaled } from '../lib/scaled'
 import { isUnauthorized, onBookLocked, resetUnauthorized, SESSION_HEADER } from './session'
 
 vi.mock('../about/webCommit', () => ({ webCommit: vi.fn(() => '') }))
@@ -55,6 +56,40 @@ describe('api client session middleware', () => {
     await check(respond(423, { code: 'BOOK_LOCKED', params: {} }))
     expect(heard).toHaveBeenCalledTimes(1)
     stop()
+  })
+})
+
+describe('numbers past 2^53 in an answer', () => {
+  /** An answer as the server writes it: the digits are in the text, where `JSON.stringify` would lose them. */
+  const answering = (body: string) => ({
+    baseUrl: 'http://canary.local',
+    fetch: () =>
+      Promise.resolve(new Response(body, { headers: { 'Content-Type': 'application/json' } })),
+  })
+
+  it('keeps every digit of a quantity and a price', async () => {
+    const holding = '{"quantityE8":"9007199254740993","priceE10":"9223372036854775807"}'
+    const body = `{"accounts":[{"uid":"a-1","holdings":[${holding}]}]}`
+    const { data } = await api.GET('/api/investments', answering(body))
+    const read = data?.accounts?.[0].holdings?.[0]
+    expect(formatScaled(read?.quantityE8 ?? '', 8, 'en-US')).toBe('90,071,992.54740993')
+    expect(formatScaled(read?.priceE10 ?? '', 10, 'en-US')).toBe('922,337,203.6854775807')
+  })
+
+  it.each(['9007199254740993', '-9007199254740992'])(
+    'refuses an answer with an amount of %s, which it cannot read exactly',
+    async (cents) => {
+      const body = `{"accounts":[{"uid":"a-1","valueCents":${cents}}]}`
+      await expect(api.GET('/api/investments', answering(body))).rejects.toMatchObject({
+        code: 'FIGURE_TOO_LARGE',
+      })
+    },
+  )
+
+  it('takes the largest amount that is exact, and numbers that are not whole', async () => {
+    const body = '{"accounts":[{"uid":"a-1","valueCents":9007199254740991,"cashCents":0.5}]}'
+    const { data } = await api.GET('/api/investments', answering(body))
+    expect(data?.accounts?.[0].valueCents).toBe(Number.MAX_SAFE_INTEGER)
   })
 })
 

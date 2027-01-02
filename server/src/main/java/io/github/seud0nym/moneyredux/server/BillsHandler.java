@@ -311,7 +311,7 @@ final class BillsHandler {
     }
     String uid = body.requiredString("cardAccountUid");
     long cents = body.requiredLong("cardAmountCents");
-    if (cents <= 0 || cents > StatementsHandler.MAX_CENTS) {
+    if (cents <= 0) {
       throw badRequest("cardAmountCents");
     }
     return new CardAmount(uid, cents);

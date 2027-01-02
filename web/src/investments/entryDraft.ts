@@ -1,6 +1,6 @@
 import { ApiError } from '../api/errors'
 import type { components } from '../api/schema'
-import { formatFigureInput, parseAmount } from '../lib/amount'
+import { formatFigureInput, MAX_SCALED, parseAmount, parseScaled } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
 import { newUid } from '../lib/uid'
 import { activityOf } from './activities'
@@ -99,7 +99,7 @@ type Read = Pick<InvestmentTxnDetail, 'quantityE8' | 'priceE10' | 'commissionCen
 
 /** Figures as text to edit: exactly what they are, without the zeros at the end. */
 function figuresText(r: Read, currency: string, ctx: FigureContext): Figures {
-  const text = (value: number | null | undefined, scale: number, least: number) =>
+  const text = (value: number | string | null | undefined, scale: number, least: number) =>
     value == null ? '' : formatFigureInput(value, scale, least, ctx.locale)
   const digits = ctx.minorUnits(currency)
   return {
@@ -211,8 +211,8 @@ function workOut(d: InvestmentDraft, which: Worked, ctx: FigureContext): string 
   const digits = ctx.minorUnits(d.currency)
   const has = activityOf(d.activity).figures
   const read = (figure: Figure, scale: number) => {
-    const value = parseAmount(d[figure], scale, ctx.locale)
-    return value === null || value < 0 ? undefined : BigInt(value)
+    const value = parseScaled(d[figure], scale, ctx.locale)
+    return value === null || value < 0n || value > largest(figure) ? undefined : value
   }
   const paid = has.includes('commission') && d.commission.trim() ? read('commission', digits) : 0n
   if (paid === undefined) return undefined
@@ -225,7 +225,7 @@ function workOut(d: InvestmentDraft, which: Worked, ctx: FigureContext): string 
   const unit = 10n ** BigInt(digits)
   if (which === 'total') {
     if (quantity === undefined || price === undefined) return undefined
-    return figure(divide(quantity * price * unit, E18) + extra, digits, digits, ctx)
+    return figure('total', divide(quantity * price * unit, E18) + extra, digits, digits, ctx)
   }
   const total = read('total', digits)
   const by = quantity ?? price
@@ -238,12 +238,17 @@ function workOut(d: InvestmentDraft, which: Worked, ctx: FigureContext): string 
     if (!has.includes('commission')) return ''
   }
   const [scale, least] = which === 'price' ? [PRICE_SCALE, 2] : [QUANTITY_SCALE, 0]
-  return figure(divide(gross * E18, by * unit), scale, least, ctx)
+  return figure(which, divide(gross * E18, by * unit), scale, least, ctx)
+}
+
+/** The largest figure the server takes: a quantity or price is sent as a string, an amount as a number. */
+function largest(which: Figure): bigint {
+  return which === 'quantity' || which === 'price' ? MAX_SCALED : BigInt(Number.MAX_SAFE_INTEGER)
 }
 
 /** A figure worked out as text, if it is one that could have been typed. */
-function figure(value: bigint, scale: number, least: number, ctx: FigureContext) {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) return undefined
+function figure(which: Worked, value: bigint, scale: number, least: number, ctx: FigureContext) {
+  if (value < 0n || value > largest(which)) return undefined
   return formatFigureInput(value, scale, least, ctx.locale)
 }
 
@@ -340,27 +345,25 @@ function figuresOf(d: InvestmentDraft, ctx: FigureContext): Read {
   const all = Object.keys(FIELDS) as Figure[]
   if (stored && d.activity === stored.activity && all.every((f) => d[f] === stored.text[f])) {
     const { quantityE8, priceE10, commissionCents, totalCents } = stored
-    // One too large to have been read exactly would be changed, as in `markedInput`.
-    const inexact = all.find((f) => !Number.isSafeInteger(stored[FIELDS[f]] ?? 0))
-    if (inexact) throw new ApiError('AMOUNT_INVALID', { field: FIELDS[inexact] })
     return { quantityE8, priceE10, commissionCents, totalCents }
   }
   const digits = ctx.minorUnits(d.currency)
   return {
-    quantityE8: typed(d, 'quantity', QUANTITY_SCALE, ctx),
-    priceE10: typed(d, 'price', PRICE_SCALE, ctx),
-    commissionCents: typed(d, 'commission', digits, ctx),
-    totalCents: typed(d, 'total', digits, ctx),
+    quantityE8: typed(d, 'quantity', QUANTITY_SCALE, ctx, parseScaled)?.toString() ?? null,
+    priceE10: typed(d, 'price', PRICE_SCALE, ctx, parseScaled)?.toString() ?? null,
+    commissionCents: typed(d, 'commission', digits, ctx, parseAmount),
+    totalCents: typed(d, 'total', digits, ctx, parseAmount),
   }
 }
 
 /** A figure as typed; null where the activity has none, or can do without it. */
-function typed(
+function typed<T extends bigint | number>(
   d: InvestmentDraft,
   which: Figure,
   scale: number,
   ctx: FigureContext,
-): number | null {
+  parse: (text: string, digits: number, locale?: string) => T | null,
+): T | null {
   const has = activityOf(d.activity).figures
   if (!has.includes(which)) return null
   const field = FIELDS[which]
@@ -369,8 +372,8 @@ function typed(
     if (which === 'commission' || (costed && which === 'price')) return null
     throw new ApiError(costed && which === 'total' ? 'COST_REQUIRED' : 'FIGURE_REQUIRED', { field })
   }
-  const value = parseAmount(d[which], scale, ctx.locale)
-  if (value === null || (which === 'quantity' && value === 0)) {
+  const value = parse(d[which], scale, ctx.locale)
+  if (value === null || (which === 'quantity' && !value)) {
     throw new ApiError('AMOUNT_INVALID', { field })
   }
   if (value < 0) throw new ApiError('FIGURE_NEGATIVE', { field })

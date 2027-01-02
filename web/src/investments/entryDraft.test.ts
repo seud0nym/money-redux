@@ -30,8 +30,8 @@ const detail = (over: Partial<InvestmentTxnDetail> = {}): InvestmentTxnDetail =>
   securityUid: 's-1',
   securityName: 'Canary Trust',
   symbol: 'CNRY',
-  quantityE8: 3_500_000_000,
-  priceE10: 3_500_000_000_000,
+  quantityE8: '3500000000',
+  priceE10: '3500000000000',
   priceCurrencyCode: 'AUD',
   commissionCents: 1250,
   accruedInterestCents: null,
@@ -200,8 +200,8 @@ describe('the request', () => {
         postedOn: '2026-12-28',
         activity: 'buy',
         securityUid: 's-1',
-        quantityE8: 100_050_000_000,
-        priceE10: 20_000_000_000,
+        quantityE8: '100050000000',
+        priceE10: '20000000000',
         priceCurrencyCode: 'AUD',
         commissionCents: null,
         totalCents: 200_100,
@@ -228,9 +228,9 @@ describe('the request', () => {
       ]
     }
     expect(sent('dividend')).toEqual([null, null, null, null, 1100, 'c-1'])
-    expect(sent('remove_shares')).toEqual([500_000_000, null, null, null, null, null])
-    expect(sent('add_shares')).toEqual([500_000_000, 20_000_000_000, 'AUD', null, 1100, null])
-    expect(sent('reinvest_dividend')).toEqual([500_000_000, 20_000_000_000, 'AUD', 100, 1100, null])
+    expect(sent('remove_shares')).toEqual(['500000000', null, null, null, null, null])
+    expect(sent('add_shares')).toEqual(['500000000', '20000000000', 'AUD', null, 1100, null])
+    expect(sent('reinvest_dividend')).toEqual(['500000000', '20000000000', 'AUD', 100, 1100, null])
   })
 
   it('can do without a security where the activity can, and without a price for added shares', () => {
@@ -267,8 +267,8 @@ describe('editing one that was read', () => {
     expect([uid, version]).toEqual(['t-1', 4])
     expect(input).toMatchObject({
       uid: null,
-      quantityE8: 3_500_000_000,
-      priceE10: 3_500_000_000_000,
+      quantityE8: '3500000000',
+      priceE10: '3500000000000',
       commissionCents: 1250,
       totalCents: 1_226_250,
       cashAccountUid: null,
@@ -278,13 +278,27 @@ describe('editing one that was read', () => {
     })
   })
 
+  it('keeps every digit of a quantity and a price past 2^53, changed or not', () => {
+    const big = { quantityE8: '9223372036854775807', priceE10: '9007199254740993' }
+    const d = draftFromDetail(detail(big), '', ctx)
+    expect(figures(d).slice(0, 2)).toEqual(['92233720368.54775807', '900719.9254740993'])
+    expect(toInvestmentSave({ ...d, memo: 'Canary new' }, ctx).input).toMatchObject(big)
+    expect(toInvestmentSave({ ...d, total: '5' }, ctx).input).toMatchObject(big)
+  })
+
+  it('works out a price past 2^53, but no amount', () => {
+    const typed = { quantity: '1', price: '', total: '1000000.01' }
+    expect(settle(draft(typed), 'total', ctx).price).toBe('1000000.01')
+    const over = { quantity: '100000000', price: '1000000', total: '' }
+    expect(settle(draft(over), 'price', ctx).total).toBe('')
+  })
+
   it.each([
-    ['quantityE8', { activity: 'add_shares', priceE10: null }],
-    ['priceE10', {}],
-    ['totalCents', { activity: 'dividend' }],
-  ])('refuses a %s too large to have been read exactly', (field, over) => {
-    const d = draftFromDetail(detail({ ...over, [field]: 2 ** 53 }), '', ctx)
-    expect(refusal({ ...d, memo: 'Canary new' })).toEqual(['AMOUNT_INVALID', field])
+    [{ quantity: '92233720368.54775808', price: '1', total: '1' }, 'quantityE8'],
+    [{ quantity: '1', price: '922337203.6854775808', total: '1' }, 'priceE10'],
+    [{ quantity: '1', price: '1', total: '90071992547409.92' }, 'totalCents'],
+  ])('refuses a figure larger than the server takes: %j', (over, field) => {
+    expect(refusal(draft(over))).toEqual(['AMOUNT_INVALID', field])
   })
 
   it('names the account the cash moves to', () => {

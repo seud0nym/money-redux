@@ -14,6 +14,22 @@ import { bookForgottenLater, bookHeaders, bookTurnedLater } from './whichBook'
 
 const client = createClient<paths>({ baseUrl: '' })
 
+/** Whether a whole number anywhere in an answer is past 2^53 - 1, so that `JSON.parse` may have changed it. */
+function holdsInexact(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isInteger(value) && !Number.isSafeInteger(value)
+  return typeof value === 'object' && value !== null && Object.values(value).some(holdsInexact)
+}
+
+/**
+ * The answer, unless it holds a number that was not read exactly: no screen shows a wrong figure as if it
+ * were right. Quantities and prices arrive as strings, so only a money amount can be that large, and only
+ * from an import or a sum: the server takes none (docs/architecture.md, Large numbers).
+ */
+function exact<T>(answer: T): T {
+  if (holdsInexact((answer as { data?: unknown }).data)) throw new ApiError('FIGURE_TOO_LARGE')
+  return answer
+}
+
 /**
  * A request whose answer is an error once the window has signed in again, or turned to another book:
  * whoever asked was on the screens of the last one. Given the answer, a save that reads before it writes would go on, and its
@@ -27,7 +43,7 @@ function forTheseScreens<F extends (...args: never[]) => Promise<unknown>>(send:
     const answer = await send(...args)
     if (signedInAgain()) throw new ApiError('UNAUTHORIZED')
     if (bookTurned()) throw new ApiError('BOOK_CLOSED')
-    return answer
+    return exact(answer)
   }) as F
 }
 
@@ -42,7 +58,7 @@ function forThisSignIn<F extends (...args: never[]) => Promise<unknown>>(send: F
     const sessionEnded = bookForgottenLater()
     const answer = await send(...args)
     if (signedInAgain() || sessionEnded()) throw new ApiError('UNAUTHORIZED')
-    return answer
+    return exact(answer)
   }) as F
 }
 

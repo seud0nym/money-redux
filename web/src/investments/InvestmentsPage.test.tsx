@@ -18,8 +18,8 @@ function holding(over: Record<string, unknown> = {}) {
     securityName: 'Canary Fund',
     symbol: 'CNRY',
     currency: 'USD',
-    quantityE8: 1_250_000_000, // 12.5
-    priceE10: 80_000_000_000, // 8.00
+    quantityE8: '1250000000', // 12.5
+    priceE10: '80000000000', // 8.00
     priceOn: '2026-01-02',
     marketValueCents: 10000,
     costBasisCents: 9000,
@@ -226,9 +226,25 @@ describe('investments page', () => {
     await waitFor(() => expect(post).toHaveBeenCalled())
     expect(post).toHaveBeenCalledWith('/api/securities/{uid}/prices', {
       params: { path: { uid: 's-1' } },
-      body: { asOf: '2026-03-04', priceE10: 81_234_000_000, currencyCode: 'USD' },
+      body: { asOf: '2026-03-04', priceE10: '81234000000', currencyCode: 'USD' },
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('shows and enters a quantity and a price past 2^53 with every digit', async () => {
+    const big = { quantityE8: '9007199254740993', priceE10: '9007199254740993' }
+    get.mockResolvedValue({ data: { accounts: [account({ holdings: [holding(big)] })] } })
+    post.mockResolvedValue({ data: { securityUid: 's-1' }, error: undefined })
+    renderPage()
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
+    expect(within(section).getByText('90,071,992.54740993')).toBeInTheDocument()
+    expect(within(section).getByText('900,719.9254740993')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('Price (USD)'), '900719.9254740995')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+    expect(post.mock.calls[0][1]).toMatchObject({ body: { priceE10: '9007199254740995' } })
   })
 
   it('says so and reads the page again when the currency changed since the form opened', async () => {

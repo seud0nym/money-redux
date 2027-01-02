@@ -244,11 +244,11 @@ final class InvestmentTxnHandler {
         body.requiredDate("postedOn"),
         activity,
         body.optionalString("securityUid"),
-        unsigned(body, "quantityE8"),
-        unsigned(body, "priceE10"),
+        unsigned("quantityE8", body.optionalScaled("quantityE8")),
+        unsigned("priceE10", body.optionalScaled("priceE10")),
         body.optionalString("priceCurrencyCode"),
-        unsigned(body, "commissionCents"),
-        unsigned(body, "totalCents"),
+        unsigned("commissionCents", body.optionalLong("commissionCents")),
+        unsigned("totalCents", body.optionalLong("totalCents")),
         body.requiredString("currencyCode"),
         body.optionalString("cashAccountUid"),
         body.optionalString("memo"),
@@ -256,8 +256,7 @@ final class InvestmentTxnHandler {
         Boolean.TRUE.equals(body.optionalBoolean("voided")));
   }
 
-  private static Long unsigned(RequestBody body, String field) {
-    Long v = body.optionalLong(field);
+  private static Long unsigned(String field, Long v) {
     if (v != null && v < 0) {
       throw RequestBody.badRequest(field);
     }

@@ -420,7 +420,7 @@ final class InvestmentsHandler {
   static void putPrice(Context ctx) {
     RequestBody body = RequestBody.read(ctx, PRICE_FIELDS);
     String asOf = body.requiredDate("asOf");
-    long priceE10 = body.requiredLong("priceE10");
+    long priceE10 = body.requiredScaled("priceE10");
     if (priceE10 < 0) {
       throw RequestBody.badRequest("priceE10");
     }

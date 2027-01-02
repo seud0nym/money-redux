@@ -1,10 +1,11 @@
 /**
  * Formats an integer `value` scaled by 10^`scale` (quantity x 10^8, price x 10^10) for `locale`, with no
  * floating point: the integer becomes an exact decimal string, which `Intl.NumberFormat` formats as is.
+ * The API sends a quantity or price as a string of digits, which may be past what a number holds exactly.
  * At least `minFraction` and at most `maxFraction` decimals are shown; extra digits are rounded.
  */
 export function formatScaled(
-  value: bigint | number,
+  value: bigint | number | string,
   scale: number,
   locale?: string,
   minFraction = 0,
@@ -18,7 +19,7 @@ export function formatScaled(
 }
 
 /** An integer scaled by 10^`scale` as an exact decimal string, which `Intl.NumberFormat` takes as is. */
-export function decimalString(value: bigint | number, scale: number): `${number}` {
+export function decimalString(value: bigint | number | string, scale: number): `${number}` {
   const v = BigInt(value)
   const negative = v < 0n
   const padded = (negative ? -v : v).toString().padStart(scale + 1, '0')

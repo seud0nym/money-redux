@@ -826,7 +826,8 @@ HTTP by the integration tests (`TransactionsApiTest`).
 
 - Bodies must be `application/json` (else `UNSUPPORTED_MEDIA_TYPE`, 415), so a cross-site HTML form cannot post one.
 - Every transaction has one or more split lines, and they must sum to its amount (`SPLITS_DO_NOT_SUM`). Amounts must
-  be JSON integers; `1.5` or `"150"` is a `BAD_REQUEST`, never rounded. Errors name the field
+  be JSON integers, at most 2^53 - 1 either sign; `1.5` or `"150"` is a `BAD_REQUEST`, never rounded. Quantities and
+  prices are strings of digits instead (`docs/architecture.md`, Large numbers). Errors name the field
   (`splits[1].categoryUid`), never a value. A `PUT` keeps the lines it names by `uid` and deletes the others.
 - The transaction and each line have `classifications`: `{"classificationUid", "valueUid"}`, at most one of each
   classification (`BAD_REQUEST`), and a value only of its own classification (`UNKNOWN_REFERENCE`). A read adds
