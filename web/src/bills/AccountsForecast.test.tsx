@@ -470,6 +470,32 @@ describe('forecast chart options', () => {
     expect(tip).toBe('1/2/30<br/>Total: $600.00<br/>Canary Euro: €70.00')
   })
 
+  it('has a gap where a balance was not read exactly, and no low point there', () => {
+    const o = forecastOption(
+      {
+        ...forecastSet,
+        days: [
+          { on: '2030-01-01', balanceCents: 5 },
+          { on: '2030-01-02', balanceCents: -Infinity },
+          { on: '2030-01-03', balanceCents: 7 },
+        ],
+      },
+      {
+        names,
+        totalName: 'Total',
+        lowName: 'Low point',
+        digits: TEST_MINOR_UNITS,
+        locale: 'en-US',
+        dark: false,
+      },
+    )
+    const [total] = o.series as unknown as { data: unknown[]; markPoint: { data: unknown[] } }[]
+    expect(total.data).toEqual([5, null, 7])
+    expect(total.markPoint.data).toEqual([])
+    const row = { axisValue: '2030-01-02', seriesName: 'total', value: null }
+    expect(o.tooltip.formatter([row])).toBe('1/2/30<br/>Total: \u2014')
+  })
+
   type Line = {
     name: string
     z?: number

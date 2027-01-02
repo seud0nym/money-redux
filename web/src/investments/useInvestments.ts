@@ -83,7 +83,7 @@ export function usePutPrice() {
     mutationFn: async (input: {
       securityUid: string
       asOf: string
-      priceE10: number
+      priceE10: string
       currencyCode: string
     }) => {
       const { data, error } = await api.POST('/api/securities/{uid}/prices', {

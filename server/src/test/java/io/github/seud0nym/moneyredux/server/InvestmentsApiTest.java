@@ -51,6 +51,7 @@ class InvestmentsApiTest {
     "CANARY_SHARES", "CANARY_FUND", "CANARY_SYM", "CANARY_MEMO", "CANARY_PROP", "CANARY_CASH"
   };
   private static final long U = 100_000_000L; // one unit, e8
+  private static final long MAX_CENTS = (1L << 53) - 1; // the largest the API takes
   private static final Map<String, Integer> MINOR = Map.of("AUD", 2, "USD", 2, "JPY", 0, "KWD", 3);
 
   @TempDir Path tmp;
@@ -381,9 +382,12 @@ class InvestmentsApiTest {
     return n == null || n.isNull();
   }
 
+  /** A figure as the API sends it: a quantity or price as a decimal string, cents as a number. */
   private static void assertCents(long expected, JsonNode node, String field) {
     assertFalse(isNull(node, field), field + " must not be null");
-    assertEquals(expected, node.get(field).asLong(), field);
+    boolean scaled = field.endsWith("E8") || field.endsWith("E10");
+    assertEquals(scaled, node.get(field).isTextual(), field + " as a string");
+    assertEquals(Long.toString(expected), node.get(field).asText(), field);
   }
 
   private static void assertNullField(JsonNode node, String field) {
@@ -1486,12 +1490,14 @@ class InvestmentsApiTest {
     JsonNode ok =
         post(
             prices(s),
-            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":" + cents(1100) + "}",
+            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\""
+                + cents(1100)
+                + "\"}",
             200);
 
     assertEquals(s, ok.get("securityUid").asText());
     assertEquals("2024-02-29", ok.get("asOf").asText());
-    assertEquals(cents(1100), ok.get("priceE10").asLong());
+    assertCents(cents(1100), ok, "priceE10");
     assertEquals("manual", ok.get("source").asText());
     assertEquals("manual", sourceOf(s, "2024-02-29"));
     assertCents(cents(1100), holding(a, s), "priceE10");
@@ -1500,7 +1506,7 @@ class InvestmentsApiTest {
 
     post(
         prices(s),
-        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-01-01\",\"priceE10\":1}",
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-01-01\",\"priceE10\":\"1\"}",
         200); // older: not the latest
     assertEquals("2024-02-29", holding(a, s).get("priceOn").asText());
   }
@@ -1512,7 +1518,7 @@ class InvestmentsApiTest {
 
     post(
         prices(s),
-        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":" + cents(1200) + "}",
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"" + cents(1200) + "\"}",
         200);
 
     assertEquals(
@@ -1529,15 +1535,18 @@ class InvestmentsApiTest {
     long exact = 9_007_199_254_740_993L; // 2^53 + 1
 
     JsonNode zero =
-        post(prices(s), "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":0}", 200);
+        post(
+            prices(s),
+            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"0\"}",
+            200);
     JsonNode big =
         post(
             prices(s),
-            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-03-01\",\"priceE10\":" + exact + "}",
+            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-03-01\",\"priceE10\":\"" + exact + "\"}",
             200);
 
-    assertEquals(0, zero.get("priceE10").asLong());
-    assertEquals(exact, big.get("priceE10").asLong());
+    assertCents(0, zero, "priceE10");
+    assertCents(exact, big, "priceE10");
     assertEquals(
         exact,
         count(
@@ -1553,7 +1562,7 @@ class InvestmentsApiTest {
     String body =
         "{\"currencyCode\":\""
             + read.get("currencyCode").asText()
-            + "\",\"asOf\":\"2024-02-29\",\"priceE10\":1}";
+            + "\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}";
     // Another window changes the currency while the security still has no price.
     exec("update security set currency_code = 'USD' where uid = ?", s);
 
@@ -1581,7 +1590,7 @@ class InvestmentsApiTest {
                 try {
                   return post(
                       prices(s),
-                      "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1}",
+                      "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}",
                       409);
                 } catch (Exception ex) {
                   throw new CompletionException(ex);
@@ -1604,7 +1613,7 @@ class InvestmentsApiTest {
     JsonNode e =
         post(
             prices(Uid.next()),
-            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1}",
+            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}",
             404);
 
     assertEquals("NOT_FOUND", e.get("code").asText());
@@ -1619,38 +1628,74 @@ class InvestmentsApiTest {
         post(
             prices(s),
             "text/plain",
-            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1}",
+            "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}",
             415);
 
     assertEquals("UNSUPPORTED_MEDIA_TYPE", e.get("code").asText());
     assertEquals(0, count("select count(*) from security_price"));
   }
 
+  /** What the web's types come from: a JavaScript number would not hold every quantity or price. */
+  @Test
+  void theOpenApiDescriptionHasEveryQuantityAndPriceAsAString() throws Exception {
+    JsonNode schemas = get("/api/openapi.json", 200).get("components").get("schemas");
+
+    int scaled = 0;
+    for (JsonNode schema : schemas) {
+      for (Map.Entry<String, JsonNode> p : schema.path("properties").properties()) {
+        if (p.getKey().matches(".*E(8|10|12)")) {
+          scaled++;
+          String type = p.getValue().get("type").toString();
+          assertTrue(type.contains("string") && !type.contains("integer"), p.getKey() + type);
+        }
+      }
+    }
+    assertEquals(12, scaled);
+  }
+
   @Test
   void badPriceBodiesAreBadRequestsNamingTheFieldAndStoreNothing() throws Exception {
     String s = security("CANARY_FUND");
     String[][] cases = {
-      {"{\"priceE10\":100}", "asOf"},
+      {"{\"priceE10\":\"100\"}", "asOf"},
       {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\"}", "priceE10"},
-      {"{\"asOf\":\"2024-02-29\",\"priceE10\":1}", "currencyCode"},
-      {"{\"currencyCode\":null,\"asOf\":\"2024-02-29\",\"priceE10\":1}", "currencyCode"},
-      {"{\"currencyCode\":36,\"asOf\":\"2024-02-29\",\"priceE10\":1}", "currencyCode"},
+      {"{\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}", "currencyCode"},
+      {"{\"currencyCode\":null,\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}", "currencyCode"},
+      {"{\"currencyCode\":36,\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}", "currencyCode"},
       {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1.5}", "priceE10"},
-      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"100\"}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":100}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"\"}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\" 1\"}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1.0\"}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1e3\"}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"+1\"}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"01\"}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"-0\"}", "priceE10"},
+      {
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"9223372036854775808\"}",
+        "priceE10"
+      },
+      {
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"CANARY_MEMO\"}",
+        "priceE10"
+      },
       {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":true}", "priceE10"},
       {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":null}", "priceE10"},
-      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":-1}", "priceE10"},
-      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2023-02-29\",\"priceE10\":1}", "asOf"},
-      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-13-01\",\"priceE10\":1}", "asOf"},
-      {"{\"currencyCode\":\"AUD\",\"asOf\":\"20240229\",\"priceE10\":1}", "asOf"},
-      {"{\"currencyCode\":\"AUD\",\"asOf\":20240229,\"priceE10\":1}", "asOf"},
-      {"{\"currencyCode\":\"AUD\",\"asOf\":null,\"priceE10\":1}", "asOf"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"-1\"}", "priceE10"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2023-02-29\",\"priceE10\":\"1\"}", "asOf"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-13-01\",\"priceE10\":\"1\"}", "asOf"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"20240229\",\"priceE10\":\"1\"}", "asOf"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":20240229,\"priceE10\":\"1\"}", "asOf"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":null,\"priceE10\":\"1\"}", "asOf"},
       {
-        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1,\"CANARY_PROP\":1}",
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\",\"CANARY_PROP\":1}",
         "body"
       },
-      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":12345} x", "body"},
-      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1,\"priceE10\":2}", "body"},
+      {"{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"12345\"} x", "body"},
+      {
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\",\"priceE10\":\"2\"}",
+        "body"
+      },
       {"[]", "body"},
       {"\"CANARY_MEMO\"", "body"},
       {"null", "body"},
@@ -1990,17 +2035,45 @@ class InvestmentsApiTest {
   @Test
   void aValuationThatWouldOverflowALaterRunningBalanceIsRefusedAndStoresNothing() throws Exception {
     String v = valueOnly("CANARY_SHARES", "asset");
-    txn(v, "2024-06-01", "valuation", 1, 0);
+    txn(v, "2024-06-01", "valuation", Long.MAX_VALUE - MAX_CENTS + 1, 0);
 
     // The running balance after the June row would be Long.MAX_VALUE + 1.
     assertBadRequest(
-        post(valuations(v), valuationBody("2024-01-01", Long.MAX_VALUE), 400),
+        post(valuations(v), valuationBody("2024-01-01", MAX_CENTS), 400),
         "valueCents",
         "later overflow");
     assertEquals(1, count("select count(*) from txn"));
     assertEquals(0, count("select count(*) from txn_split"));
     // One less fits exactly.
-    post(valuations(v), valuationBody("2024-01-01", Long.MAX_VALUE - 1), 201);
+    post(valuations(v), valuationBody("2024-01-01", MAX_CENTS - 1), 201);
+  }
+
+  @Test
+  void aValueBeyondWhatJavaScriptHoldsExactlyIsRefused() throws Exception {
+    String v = valueOnly("CANARY_SHARES", "asset");
+
+    for (long value : new long[] {MAX_CENTS + 1, -MAX_CENTS - 1, Long.MAX_VALUE}) {
+      assertBadRequest(
+          post(valuations(v), valuationBody("2024-01-01", value), 400), "valueCents", "too large");
+    }
+    assertEquals(0, count("select count(*) from txn"));
+    post(valuations(v), valuationBody("2024-01-01", MAX_CENTS), 201);
+    // The value is small enough, but not the adjustment to it from the value before.
+    assertBadRequest(
+        post(valuations(v), valuationBody("2024-01-02", -1), 400), "valueCents", "adjustment");
+    assertEquals(1, count("select count(*) from txn"));
+    post(valuations(v), valuationBody("2024-01-02", 0), 201);
+  }
+
+  @Test
+  void aValuationWhoseAdjustmentWouldBeTheSmallestLongIsRefused() throws Exception {
+    String v = valueOnly("CANARY_SHARES", "asset");
+    txn(v, "2024-01-01", "valuation", Long.MAX_VALUE, 0);
+
+    // -1 - Long.MAX_VALUE is Long.MIN_VALUE, whose absolute value is negative.
+    assertBadRequest(
+        post(valuations(v), valuationBody("2024-01-02", -1), 400), "valueCents", "smallest");
+    assertEquals(1, count("select count(*) from txn"));
   }
 
   // ---- 10. account list (issue 454) ------------------------------------------------------------
@@ -2120,7 +2193,7 @@ class InvestmentsApiTest {
 
     JsonNode holding = accountOf(a).get("holdings").get(0);
 
-    assertEquals(8 * U, holding.get("quantityE8").asLong());
+    assertCents(8 * U, holding, "quantityE8");
     assertCents(8_000, holding, "costBasisCents"); // 10,000 less the 2,000 sold
     assertCents(1_000, holding, "realisedGainCents"); // 3,000 - 2,000
   }
@@ -2355,7 +2428,7 @@ class InvestmentsApiTest {
 
     JsonNode h = holding(a, s);
 
-    assertEquals(U, h.get("quantityE8").asLong());
+    assertCents(U, h, "quantityE8");
     assertCents(1234, h, "marketValueCents");
     assertListValuesMatchInvestments();
   }
@@ -2947,7 +3020,7 @@ class InvestmentsApiTest {
     investments();
     post(
         prices(s),
-        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":" + cents(100) + "}",
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"" + cents(100) + "\"}",
         200);
     post(
         valuations(v),
@@ -2956,28 +3029,28 @@ class InvestmentsApiTest {
     // Error responses: none echoes a request value, none logs one.
     post(
         prices(s),
-        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1,\"CANARY_PROP\":1}",
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\",\"CANARY_PROP\":1}",
         400);
-    post(prices(s), "{\"currencyCode\":\"AUD\",\"asOf\":\"CANARY_MEMO\",\"priceE10\":1}", 400);
+    post(prices(s), "{\"currencyCode\":\"AUD\",\"asOf\":\"CANARY_MEMO\",\"priceE10\":\"1\"}", 400);
     post(
         prices(s),
-        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1} CANARY_MEMO",
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"} CANARY_MEMO",
         400);
     post(prices(s), "{\"CANARY_PROP\":1,\"CANARY_PROP\":2}", 400);
     post(
         prices(Uid.next()),
-        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1}",
+        "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}",
         404);
     post(prices(s), "text/plain", "CANARY_MEMO", 415);
     post(
         prices(s),
-        "{\"currencyCode\":\"CANARY_PROP\",\"asOf\":\"2024-02-29\",\"priceE10\":1}",
+        "{\"currencyCode\":\"CANARY_PROP\",\"asOf\":\"2024-02-29\",\"priceE10\":\"1\"}",
         409);
     post(
         valuations(v),
         "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":\"CANARY_MEMO\"}",
         400);
-    // The January 31 valuation follows, so this one would overflow its running balance.
+    // Larger than the API takes.
     post(
         valuations(v),
         "{\"postedOn\":\"2024-01-01\",\"currencyCode\":\"AUD\",\"valueCents\":"

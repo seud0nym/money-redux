@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import java.net.URI;
 import java.net.http.HttpRequest;
@@ -130,6 +132,22 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
     return priceCents * 100_000_000L;
   }
 
+  /** A quantity or price as the API takes it. */
+  private static String text(long scaled) {
+    return Long.toString(scaled);
+  }
+
+  /** Any figure as the API takes it: a quantity or price as a string, cents as a number. */
+  private static JsonNode figure(String field, long value) {
+    return field.endsWith("Cents") ? LongNode.valueOf(value) : TextNode.valueOf(text(value));
+  }
+
+  private static ObjectNode with(ObjectNode body, String field, long value) {
+    ObjectNode out = body.deepCopy();
+    out.set(field, figure(field, value));
+    return out;
+  }
+
   private ObjectNode entry(String date, String activity) {
     return json.createObjectNode()
         .put("postedOn", date)
@@ -142,8 +160,8 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
       String date, String activity, long quantityE8, long priceE10, long total) {
     return entry(date, activity)
         .put("securityUid", fund)
-        .put("quantityE8", quantityE8)
-        .put("priceE10", priceE10)
+        .put("quantityE8", text(quantityE8))
+        .put("priceE10", text(priceE10))
         .put("priceCurrencyCode", "AUD")
         .put("totalCents", total);
   }
@@ -157,7 +175,7 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
   }
 
   private ObjectNode removal(String date, long units) {
-    return entry(date, "remove_shares").put("securityUid", fund).put("quantityE8", units * U);
+    return entry(date, "remove_shares").put("securityUid", fund).put("quantityE8", text(units * U));
   }
 
   private ObjectNode income(String date, String activity, long total) {
@@ -391,7 +409,7 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
   private void assertHolding(String method, long units, long cost, long realised) throws Exception {
     JsonNode h = holding();
     assertEquals(method, h.path("costMethod").asText(), h.toString());
-    assertEquals(units * U, h.path("quantityE8").asLong(), h.toString());
+    assertEquals(text(units * U), h.path("quantityE8").asText(), h.toString());
     assertEquals(cost, h.path("costBasisCents").asLong(), h.toString());
     assertEquals(realised, h.path("realisedGainCents").asLong(), h.toString());
   }
@@ -413,8 +431,8 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
     assertEquals(fund, d.get("securityUid").asText());
     assertEquals("CANARY_GROUP fund", d.get("securityName").asText());
     assertEquals("CANARY_HIDDEN", d.get("symbol").asText());
-    assertEquals(10 * U, d.get("quantityE8").asLong());
-    assertEquals(cents(1_000), d.get("priceE10").asLong());
+    assertEquals(text(10 * U), d.get("quantityE8").textValue());
+    assertEquals(text(cents(1_000)), d.get("priceE10").textValue());
     assertEquals("AUD", d.get("priceCurrencyCode").asText());
     assertEquals(995, d.get("commissionCents").asLong());
     assertTrue(isNull(d, "accruedInterestCents"));
@@ -484,10 +502,10 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
       valid.put("securityUid", fund);
     }
     if (quantity.equals("P")) {
-      valid.put("quantityE8", 2 * U);
+      valid.put("quantityE8", text(2 * U));
     }
     if (priced) {
-      valid.put("priceE10", cents(1_000)).put("priceCurrencyCode", "AUD");
+      valid.put("priceE10", text(cents(1_000))).put("priceCurrencyCode", "AUD");
     }
     if (total.equals("R")) {
       valid.put("totalCents", 2_000);
@@ -504,21 +522,21 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
         refused(in, 400, "BAD_REQUEST", field);
       }
       if (rules[i].equals("P")) {
-        refused(valid.deepCopy().put(field, 0), 400, "BAD_REQUEST", field);
+        refused(with(valid, field, 0), 400, "BAD_REQUEST", field);
       }
       if (rules[i].equals("X")) {
         in = valid.deepCopy();
         if (field.equals("securityUid")) {
           in.put(field, fund);
         } else {
-          in.put(field, 100);
+          in.set(field, figure(field, 100));
         }
         if (field.equals("priceE10")) {
           in.put("priceCurrencyCode", "AUD");
         }
         refused(in, 400, "BAD_REQUEST", field);
         if (!field.equals("priceE10")) {
-          create(shares, valid.deepCopy().put(field, 0));
+          create(shares, with(valid, field, 0));
         }
       }
     }
@@ -541,7 +559,7 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
 
   @Test
   void aRefusedPriceSentAsZeroCountsAsNotSent() throws Exception {
-    create(shares, income("2024-01-01", "dividend", 100).put("priceE10", 0));
+    create(shares, income("2024-01-01", "dividend", 100).put("priceE10", "0"));
   }
 
   @Test
@@ -551,7 +569,7 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
         made(
             entry("2024-01-01", "add_shares")
                 .put("securityUid", fund)
-                .put("quantityE8", U)
+                .put("quantityE8", text(U))
                 .put("totalCents", 0));
 
     assertEquals(0, detail(added).get("totalCents").asLong());
@@ -561,7 +579,34 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
   @Test
   void negativeAmountsAreBadRequestsNamingTheField() throws Exception {
     for (String field : List.of("quantityE8", "priceE10", "commissionCents", "totalCents")) {
-      refused(buy("2024-01-01", 1, 100).put(field, -1), 400, "BAD_REQUEST", field);
+      refused(with(buy("2024-01-01", 1, 100), field, -1), 400, "BAD_REQUEST", field);
+    }
+  }
+
+  @Test
+  void quantitiesAndPricesBeyondTwoToThe53AreExactThereAndBack() throws Exception {
+    long huge = 9_007_199_254_740_993L; // 2^53 + 1: a JavaScript number would lose the 1
+    // 0.00000001 units at 900,719.9254740993, and the other way round: each comes to one cent.
+    String dear = made(trade("2024-01-01", "buy", 1, huge, 1));
+    String many = made(trade("2024-01-02", "buy", huge, 1, 1));
+
+    assertEquals(text(huge), detail(dear).get("priceE10").textValue());
+    assertEquals(text(huge), detail(many).get("quantityE8").textValue());
+    put(dear, asRead(dear).put("memo", "CANARY_MEMO"), 200);
+    assertEquals(text(huge), detail(dear).get("priceE10").textValue());
+  }
+
+  @Test
+  void quantitiesAndPricesAreStringsAndCentsAreNumbersWithinTwoToThe53() throws Exception {
+    for (String field : List.of("quantityE8", "priceE10")) {
+      for (String bad : List.of("", "1.5", "1e3", "+1", "01", "-0", "9223372036854775808")) {
+        refused(buy("2024-01-01", 1, 100).put(field, bad), 400, "BAD_REQUEST", field);
+      }
+      refused(buy("2024-01-01", 1, 100).put(field, 1), 400, "BAD_REQUEST", field);
+    }
+    for (String field : List.of("commissionCents", "totalCents")) {
+      refused(buy("2024-01-01", 1, 100).put(field, "100"), 400, "BAD_REQUEST", field);
+      refused(buy("2024-01-01", 1, 100).put(field, 1L << 53), 400, "BAD_REQUEST", field);
     }
   }
 
@@ -790,7 +835,7 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
     String uid = made(buy("2024-01-01", 1, 500));
     relate(shares, savings);
 
-    put(uid, change(uid, b -> b.put("priceE10", cents(600)).put("totalCents", 600)), 200);
+    put(uid, change(uid, b -> b.put("priceE10", text(cents(600))).put("totalCents", 600)), 200);
     assertCash(uid, bank, -600);
 
     put(uid, asRead(uid).put("cashAccountUid", savings), 200);
@@ -894,7 +939,8 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
     relate(shares, bank);
     String uid = seed("2024-01-01", "buy", 2 * U, cents(100), 200, 901);
 
-    JsonNode d = put(uid, asRead(uid).put("priceE10", cents(150)).put("totalCents", 300), 200);
+    JsonNode d =
+        put(uid, asRead(uid).put("priceE10", text(cents(150))).put("totalCents", 300), 200);
 
     assertTrue(d.get("imported").asBoolean());
     assertTrue(isNull(d, "cash"));
@@ -952,7 +998,7 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
     assertEquals(cashRevision, revision(cashUid));
 
     JsonNode changed =
-        put(uid, asRead(uid).put("priceE10", cents(600)).put("totalCents", 600), 200);
+        put(uid, asRead(uid).put("priceE10", text(cents(600))).put("totalCents", 600), 200);
     long version = changed.get("version").asLong();
     assertNotEquals(0, version);
     JsonNode row = send("GET", listPath(shares), null, 200).get("rows").get(0);
@@ -1036,7 +1082,11 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
     String statement = reconcile(bank, cashUid);
 
     confirmed(
-        "PUT", uid, asRead(uid).put("priceE10", cents(600)).put("totalCents", 600), bank, 200);
+        "PUT",
+        uid,
+        asRead(uid).put("priceE10", text(cents(600))).put("totalCents", 600),
+        bank,
+        200);
 
     assertEquals("open", statementStatus(statement));
     assertCash(uid, bank, -600);
@@ -1152,13 +1202,13 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
     assertError(delete(bought, 409), "HOLDING_TOO_SMALL", null);
     assertEquals(before, snapshot());
     putTooSmall(bought, asRead(bought).put("voided", true));
-    putTooSmall(bought, asRead(bought).put("quantityE8", 7 * U).put("totalCents", 700));
+    putTooSmall(bought, asRead(bought).put("quantityE8", text(7 * U)).put("totalCents", 700));
     putTooSmall(bought, asRead(bought).put("postedOn", "2024-02-02"));
     putTooSmall(bought, asRead(bought).put("securityUid", other));
     putTooSmall(bought, asRead(bought).put("activity", "sell"));
 
     // Still enough for the sale, and on its day.
-    put(bought, asRead(bought).put("quantityE8", 8 * U).put("totalCents", 800), 200);
+    put(bought, asRead(bought).put("quantityE8", text(8 * U)).put("totalCents", 800), 200);
     put(bought, asRead(bought).put("postedOn", "2024-02-01"), 200);
   }
 
@@ -1170,8 +1220,8 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
 
     made(buy("2024-01-15", 2, 100));
     refused(sell("2024-03-01", 1, 100), 409, "HOLDING_TOO_SMALL", null);
-    put(oversold, asRead(oversold).put("quantityE8", 4 * U).put("totalCents", 400), 200);
-    putTooSmall(oversold, asRead(oversold).put("quantityE8", 6 * U).put("totalCents", 600));
+    put(oversold, asRead(oversold).put("quantityE8", text(4 * U)).put("totalCents", 400), 200);
+    putTooSmall(oversold, asRead(oversold).put("quantityE8", text(6 * U)).put("totalCents", 600));
   }
 
   // ---- 8. tax lots -----------------------------------------------------------------------------
@@ -1209,7 +1259,7 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
     String second = made(buy("2024-02-01", 10, 2_000));
     String sold = made(sell("2024-03-01", 15, 3_000));
 
-    put(sold, asRead(sold).put("quantityE8", 5 * U).put("totalCents", 15_000), 200);
+    put(sold, asRead(sold).put("quantityE8", text(5 * U)).put("totalCents", 15_000), 200);
     assertEquals(5 * U, taken(first, sold));
     assertEquals(0, taken(second, sold));
     assertHolding("LOTS", 15, 25_000, 10_000);
@@ -1269,7 +1319,7 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
   void changingAMoneyEntrysQuantityReworksAllTheLotsFirstInFirstOut() throws Exception {
     String[] money = seedMoneyHolding();
 
-    put(money[2], asRead(money[2]).put("quantityE8", 5 * U).put("totalCents", 15_000), 200);
+    put(money[2], asRead(money[2]).put("quantityE8", text(5 * U)).put("totalCents", 15_000), 200);
 
     assertEquals(5 * U, taken(money[0], money[2]));
     assertEquals(0, taken(money[1], money[2]));

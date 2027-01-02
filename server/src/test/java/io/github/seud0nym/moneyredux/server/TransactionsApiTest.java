@@ -536,13 +536,17 @@ class TransactionsApiTest {
   }
 
   @Test
-  void aSplitSumBeyondALongIsABadRequestOnTheAmount() throws Exception {
+  void anAmountBeyondWhatJavaScriptHoldsExactlyIsRefused() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
+    long max = (1L << 53) - 1;
 
-    Resp r = post(a, body("2024-03-01", 5, line(Long.MAX_VALUE), line(1)));
-
-    assertError(r, 400, "BAD_REQUEST", "amountCents");
+    for (long amount : new long[] {max + 1, -max - 1, Long.MAX_VALUE}) {
+      Resp r = post(a, body("2024-03-01", amount, line(amount)));
+      assertError(r, 400, "BAD_REQUEST", "splits[0].amountCents");
+      assertError(post(a, body("2024-03-01", amount, line(5))), 400, "BAD_REQUEST", "amountCents");
+    }
     assertEquals(0, txnCount());
+    assertEquals(max, create(a, simple("2024-03-01", max)).get("amountCents").asLong());
   }
 
   @Test

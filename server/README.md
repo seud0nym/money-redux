@@ -830,7 +830,8 @@ HTTP by the integration tests (`TransactionsApiTest`).
 
 - Bodies must be `application/json` (else `UNSUPPORTED_MEDIA_TYPE`, 415), so a cross-site HTML form cannot post one.
 - Every transaction has one or more split lines, and they must sum to its amount (`SPLITS_DO_NOT_SUM`). Amounts must
-  be JSON integers; `1.5` or `"150"` is a `BAD_REQUEST`, never rounded. Errors name the field
+  be JSON integers, at most 2^53 - 1 either sign; `1.5` or `"150"` is a `BAD_REQUEST`, never rounded. Quantities and
+  prices are strings of digits instead (`docs/architecture.md`, Large numbers). Errors name the field
   (`splits[1].categoryUid`), never a value. A `PUT` keeps the lines it names by `uid` and deletes the others.
 - The transaction and each line have `classifications`: `{"classificationUid", "valueUid"}`, at most one of each
   classification (`BAD_REQUEST`), and a value only of its own classification (`UNKNOWN_REFERENCE`). A read adds
@@ -952,7 +953,7 @@ database transaction. Every write to a started statement sends `?version=`. Each
 | `DELETE /api/statements/{uid}` | Discards an unfinished one, or undoes the account's latest finished one |
 | `POST .../ticks` | `{"tick": [...], "untick": [...]}`, transaction uids; answers with the figures and those transactions only |
 | `POST .../auto-balance` | Works out which transactions are on the statement and ticks them when there is one answer; never finishes it |
-| `POST .../adjustment` | `{"categoryUid": ...}`: makes the one adjustment the whole difference, or deletes it when none is needed |
+| `POST .../adjustment` | `{"categoryUid": ...}`: makes the one adjustment the whole difference, or deletes it when none is needed. `BAD_REQUEST` (`amountCents`) when that is past 2^53 - 1 |
 | `POST .../finish` | Makes the ticked transactions `reconciled`; refused unless the difference is zero |
 
 - Every amount has the ledger's sign, as in the register: what is owed on a card, and a fee, are negative. The web turns

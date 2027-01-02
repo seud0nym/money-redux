@@ -1881,9 +1881,11 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   }
 
   @Test
-  void transferAmountsMustHaveARepresentableOppositeSide() throws Exception {
-    ObjectNode invalid = monthly(Long.MIN_VALUE);
-    invalid.putArray("lines").add(lineNode(Long.MIN_VALUE, null, sav));
+  void amountsBeyondWhatJavaScriptHoldsExactlyAreRefused() throws Exception {
+    long tooLarge = -(1L << 53);
+    refuseCreate(monthly(tooLarge), 400, "BAD_REQUEST", "amountCents");
+    ObjectNode invalid = monthly(-100);
+    invalid.putArray("lines").add(lineNode(tooLarge, null, sav));
     refuseCreate(invalid, 400, "BAD_REQUEST", "lines[0].amountCents");
 
     ObjectNode valid = monthly(-100);
@@ -1893,7 +1895,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     refuseUpdate(uid, invalid, 400, "BAD_REQUEST", "lines[0].amountCents");
 
     String path = exAt(uid, "2025-01-15", version(d));
-    assertError(put(path, changeBody(null, Long.MIN_VALUE), 400), "BAD_REQUEST", "amountCents");
+    assertError(put(path, changeBody(null, tooLarge), 400), "BAD_REQUEST", "amountCents");
     assertEquals(0, detail(uid).get("exceptions").size());
     put(path, changeBody(null, -150L), 200);
     enter(uid, "2025-01-15", null, 201);

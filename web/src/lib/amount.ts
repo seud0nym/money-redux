@@ -1,3 +1,5 @@
+import { formatInteger } from './scaled'
+
 /** The locale's decimal and group separators. */
 function separators(locale?: string): { decimal: string; group: string } {
   const parts = new Intl.NumberFormat(locale, { useGrouping: true }).formatToParts(12345.6)
@@ -11,14 +13,28 @@ function separators(locale?: string): { decimal: string; group: string } {
 const SPACES = [' ', ' ', ' ']
 const MINUS = /^[-−]/
 
+/** The largest quantity or price the server keeps, a 64-bit integer. */
+export const MAX_SCALED = 2n ** 63n - 1n
+
 /**
- * Reads a typed amount as integer minor units, with no floating point: the digits are joined as a
+ * Reads a typed amount as integer minor units, as {@link parseScaled}. Null also when it is too large for a
+ * number to hold exactly, which the server refuses too.
+ */
+export function parseAmount(text: string, digits: number, locale?: string): number | null {
+  const value = parseScaled(text, digits, locale)
+  const amount = Number(value)
+  return value === null || !Number.isSafeInteger(amount) ? null : amount
+}
+
+/**
+ * Reads typed text as an integer scaled by 10^`digits`, with no floating point: the digits are joined as a
  * string and read as an integer. The locale's decimal separator is the only decimal mark; its group
  * separator (or a space) may group the whole part, with the last group three digits and any other
  * two or three, so a mistyped decimal mark is refused rather than misread. Negative by a leading or
- * trailing minus, or parentheses. Null when blank or not an amount with at most `digits` decimals.
+ * trailing minus, or parentheses. Null when blank, not an amount with at most `digits` decimals, or past
+ * {@link MAX_SCALED}.
  */
-export function parseAmount(text: string, digits: number, locale?: string): number | null {
+export function parseScaled(text: string, digits: number, locale?: string): bigint | null {
   let s = text.trim()
   let negative = false
   if (s.startsWith('(') && s.endsWith(')')) {
@@ -67,23 +83,22 @@ export function parseAmount(text: string, digits: number, locale?: string): numb
   if (integer.length === 0 && fraction.length === 0) return null
 
   const value = BigInt(`${integer || '0'}${fraction.padEnd(digits, '0')}`)
-  if (value > BigInt(Number.MAX_SAFE_INTEGER)) return null
-  const cents = Number(value)
-  return negative && cents !== 0 ? -cents : cents
+  if (value > MAX_SCALED) return null
+  return negative ? -value : value
 }
 
 /**
  * Integer minor units as a plain number to edit: no currency symbol and no grouping, exactly
- * `digits` decimals with the locale's decimal separator, negative with a leading "-".
+ * `digits` decimals with the locale's decimal separator, negative with a leading "-". An amount that was not read
+ * exactly is text that {@link parseAmount} refuses, so that saving it unchanged cannot change or clear it.
  */
-export function formatAmountInput(cents: bigint | number, digits: number, locale?: string): string {
+export function formatAmountInput(
+  cents: bigint | number | string,
+  digits: number,
+  locale?: string,
+): string {
   const { decimal } = separators(locale)
-  const value = BigInt(cents)
-  const negative = value < 0n
-  const padded = (negative ? -value : value).toString().padStart(digits + 1, '0')
-  const whole = padded.slice(0, padded.length - digits)
-  const fraction = padded.slice(padded.length - digits)
-  return `${negative ? '-' : ''}${whole}${digits ? `${decimal}${fraction}` : ''}`
+  return formatInteger({ format: (text) => text.replace('.', decimal) }, cents, digits)
 }
 
 /**
@@ -91,7 +106,7 @@ export function formatAmountInput(cents: bigint | number, digits: number, locale
  * formatAmountInput}, but without the zeros at its end beyond `least` decimals.
  */
 export function formatFigureInput(
-  value: bigint | number,
+  value: bigint | number | string,
   scale: number,
   least: number,
   locale?: string,

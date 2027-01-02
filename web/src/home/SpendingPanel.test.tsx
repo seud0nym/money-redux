@@ -138,6 +138,15 @@ describe('spending by category panel', () => {
     }
   })
 
+  it('draws a category whose spending was not read exactly as the largest, with no shares', async () => {
+    serve(spending([cat('Canary Fuel', 2500), cat('Canary Food', Infinity)]))
+    renderPanel()
+    const [food, fuel] = rows(await bars())
+    expect(food).toHaveTextContent('Canary Food>$90,071,992,547,409.91\u2014')
+    expect(fuel).toHaveTextContent('Canary Fuel$25.00\u2014')
+    expect([width(food), width(fuel)]).toEqual([100, 0])
+  })
+
   it('shows eight categories without an Other row', async () => {
     serve(spending(ranked(8).reverse()))
     renderPanel()

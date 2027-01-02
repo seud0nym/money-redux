@@ -51,8 +51,8 @@ function txn(uid: string, over: Record<string, unknown> = {}) {
     securityCurrency: 'USD',
     clearedState: 'uncleared',
     voided: false,
-    quantityE8: 3_500_000_000,
-    priceE10: 1_000_000_000_000,
+    quantityE8: '3500000000',
+    priceE10: '1000000000000',
     commissionCents: 1250,
     totalCents: 351250,
     splitAdjusted: false,
@@ -304,7 +304,7 @@ describe('investment transactions', () => {
       txn('t-1', { clearedState: 'reconciled' }),
       txn('t-2', {
         activity: 'remove_shares',
-        quantityE8: 150_000_000,
+        quantityE8: '150000000',
         priceE10: null,
         commissionCents: null,
         totalCents: null,
@@ -617,8 +617,8 @@ describe('holdings', () => {
     securityName: 'Canary Trust',
     symbol: 'CNRY',
     currency: 'USD',
-    quantityE8: 64_000_000_000,
-    priceE10: 6_250_000_000_000,
+    quantityE8: '64000000000',
+    priceE10: '6250000000000',
     priceOn: '2026-12-01',
     marketValueCents: 400000,
     costBasisCents: 440000,
@@ -678,7 +678,7 @@ describe('holdings', () => {
 
   it('leaves out what is sold, and shows a dash for a figure that is unknown', async () => {
     holdings = [
-      { ...holding, securityUid: 's-2', securityName: 'Canary Sold', quantityE8: 0 },
+      { ...holding, securityUid: 's-2', securityName: 'Canary Sold', quantityE8: '0' },
       {
         ...holding,
         priceE10: null,
@@ -716,7 +716,7 @@ describe('holdings', () => {
       holding,
       { ...unknown, securityUid: 's-2', securityName: 'Canary Short' },
       { ...unknown, securityUid: 's-3', securityName: 'Canary Moved' },
-      { ...unknown, securityUid: 's-4', securityName: 'Canary Sold', quantityE8: 0 },
+      { ...unknown, securityUid: 's-4', securityName: 'Canary Sold', quantityE8: '0' },
     ]
     investment = { costBasisCents: null, unrealisedGainCents: null }
     renderAt('/accounts/i-1/holdings')

@@ -24,6 +24,7 @@ Moving from standalone to server is a backup restored on the server (`README.md`
 | Portability | Versioned export format: a zip of JSON, one file for each table, in an `age` file with its own password. A restore takes it like a backup (schema design D13; built, #374) | No lock-in, the path to any future database |
 | Amounts | Integer cents; quantities and prices as scaled integers | No floating-point money |
 | Money scale | A currency's minor units are the book's `currency.minor_units` (ISO 4217), served by `GET /api/currencies`; the web shows and reads every amount at that scale, never at the digits `Intl` reports (Money scale, below) | `Intl`'s digits are a display custom that differs from ISO for some currencies and between browsers |
+| Large numbers | In the API, a quantity or price (`E8`, `E10`) is a string of digits; every other integer is a JSON number, at most 2^53 - 1 (Large numbers, below) | A browser reads a JSON number as a double, which silently loses digits beyond that |
 | Money import | `importer/mny`: copy, open read-only, raw archive of every table, target-neutral staging database | Nothing is lost; the staging model is documented and verified |
 | Standalone window | Opening the app starts the local server and opens Edge in app mode (`msedge --app=...`); Chrome or Chromium in app mode on Linux and macOS, each with its own profile, started with extensions and sync turned off (`--disable-extensions`, `--disable-sync`) and the browser's password manager turned off by seeded preferences (so a Money file's password is never offered for saving); a profile made by an earlier launch is deleted and made again once, marked with the launch-settings version. The launch that starts the server prepares the profile, whether or not a browser is installed yet; a second launch only checks the mark and opens no window without the current one (`PROFILE_NOT_PREPARED`), because a browser may be using the profile (issue #264). No default-browser fallback (Standalone security). No tray icon. A launch that fails shows why in a small window of the app's own (Java's Swing), on every system, since one started from an icon has no console: without a browser it names the one to install, and for any other reason it points at the log folder. It shows no path, file name or exception text, and nothing at all with `--open-window=false` or without a screen. The web UI is not running then, so its text is in a Java resource bundle (`messages/standalone.properties`), not react-i18next (issue #217) | Looks like a desktop app, ships nothing extra |
 | Standalone lifetime | Each window holds a WebSocket to the server (also used to push changes in server mode). When the last one closes and none reconnects within a 10–30 second grace period, the server shuts down cleanly. A second launch finds the running instance through a lock file and, on Windows, brings its open window forward, or opens one if none is open; `--new-window=true` opens another on purpose, and on Linux and macOS a second launch always does (issue #541). The installed app's window and shortcuts share one AppUserModelID, so the window shows under the pinned icon | Works with any browser; handles reloads, several windows and sleep |
@@ -531,6 +532,30 @@ not have is an error, never a guessed scale.
   never hides a stored fraction. Hiding trailing zeros where `Intl` shows fewer digits could be a later setting.
 - **The seed** is checked against the JDK's copy of the ISO 4217 table, historic codes included
   (`SeedTest.currencyMinorUnitsMatchIso4217`); any difference is listed there with its reason.
+
+## Large numbers
+
+Decided in issue 208. The book stores 64-bit integers, but a browser's `JSON.parse` reads every JSON number as a
+double, which holds whole numbers exactly only up to 2^53 - 1 (9,007,199,254,740,991).
+
+- **Quantities (x 10^8) and prices (x 10^10) are strings** of decimal digits, such as `"9007199254740993"`, in answers
+  and in request bodies: the fields that end in `E8` and `E10`, and any finer scale added later. They reach the limit at
+  90,071,992.54 units and at a price of 900,719.92 per unit, which real holdings can pass. Any 64-bit value is taken, in
+  the one form the server writes (no sign for a positive number, no leading zero, decimal mark or exponent); a JSON
+  number is refused. The web does arithmetic on them as `BigInt` and formats them from their digits.
+- **Every other integer is a JSON number**: amounts (`Cents`), rates and ratios (`E6`), versions and counts. The server
+  refuses one past 2^53 - 1, either sign, in a request body (`BAD_REQUEST` with the field), and so does the web when it
+  is typed. For money that is 90,071,992,547,409.91 in a currency with cents.
+- **An amount past the limit can still be in an answer**, from an import or worked out from others, such as a holding's
+  value or a statement's difference. The server sends its exact digits. The web marks that one figure as not read
+  exactly (`web/src/api/client.ts`): it is shown as more than the limit (`>$90,071,992,547,409.91`), or less for a
+  negative one, and so is a sum with it, or as unknown when the sum has amounts of the other sign, which may bring it
+  below the limit. Nothing else in the answer is affected, so the price, account or statement behind the figure can
+  still be put right. The web sends no such figure back (`FIGURE_TOO_LARGE`), and the server
+  enters no valuation or statement adjustment past the limit.
+- **Why not strings for everything.** Amounts are read and compared on nearly every screen, and no household amount
+  comes near the limit. **Why not a limit for everything.** A high-priced share, or many units of a cheap one, could then
+  be neither entered nor shown.
 
 ## v1 scope
 

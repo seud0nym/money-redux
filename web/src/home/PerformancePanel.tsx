@@ -45,7 +45,7 @@ function Performance({ data, units }: { data: Portfolio; units: MinorUnits }) {
   // A short position has no cost to know. One in another currency is not marked NEGATIVE, so the
   // quantity is checked too.
   const unknown = securities.filter(
-    (s) => s.costBasisCents == null && s.leftOut !== 'NEGATIVE' && (s.quantityE8 ?? 0) >= 0,
+    (s) => s.costBasisCents == null && s.leftOut !== 'NEGATIVE' && BigInt(s.quantityE8 ?? 0) >= 0n,
   )
 
   return (

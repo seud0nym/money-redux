@@ -1,6 +1,9 @@
 package io.github.seud0nym.moneyredux.server;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.javalin.openapi.OpenApiNullable;
+import io.javalin.openapi.OpenApiPropertyType;
+import io.javalin.openapi.OpenApiRequired;
 
 /**
  * One security held, or once held, in an investment account. Quantities are in today's units (stock
@@ -39,8 +42,14 @@ public record HoldingItem(
     String securityName,
     @OpenApiNullable String symbol,
     String currency,
-    long quantityE8,
-    @OpenApiNullable Long priceE10,
+    @OpenApiPropertyType(definedBy = String.class)
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        @OpenApiRequired
+        long quantityE8,
+    @OpenApiPropertyType(definedBy = String.class)
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        @OpenApiNullable
+        Long priceE10,
     @OpenApiNullable String priceOn,
     @OpenApiNullable Long marketValueCents,
     @OpenApiNullable Long costBasisCents,

@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.javalin.openapi.OpenApiPropertyType;
 import io.javalin.openapi.OpenApiRequired;
 
 /**
@@ -12,5 +13,5 @@ import io.javalin.openapi.OpenApiRequired;
  */
 public record PriceInput(
     @OpenApiRequired String asOf,
-    @OpenApiRequired long priceE10,
+    @OpenApiPropertyType(definedBy = String.class) @OpenApiRequired long priceE10,
     @OpenApiRequired String currencyCode) {}

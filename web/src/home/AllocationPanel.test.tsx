@@ -37,10 +37,10 @@ const sec = (name: string, cents: number | null, over: Partial<Security> = {}): 
   securityName: name,
   symbol: null,
   currency: 'USD',
-  quantityE8: 100000000,
+  quantityE8: '100000000',
   marketValueCents: cents,
   costBasisCents: 100,
-  averageCostE10: 10000000000,
+  averageCostE10: '10000000000',
   gainE6: 0,
   shareE6: 100000,
   leftOut: null,
@@ -254,6 +254,19 @@ describe('investment allocation panel', () => {
     serve(body)
     renderPanel()
     expect(rows(await legend())[6]).toHaveTextContent('$90,071,992,547,409.93')
+  })
+
+  it.each([1, 8])('lists holdings not read exactly, with no chart: %d of 8', async (n) => {
+    const body = ranked(8)
+    body.securities!.forEach((s, j) => {
+      s.marketValueCents = j < n ? Infinity : 100
+    })
+    serve(body)
+    renderPanel()
+    const list = rows(await legend())
+    expect(list[0]).toHaveTextContent('>$90,071,992,547,409.91')
+    expect(list[6]).toHaveTextContent(n === 1 ? '$2.00' : '>$90,071,992,547,409.91')
+    expect(screen.queryByTestId('chart')).not.toBeInTheDocument()
   })
 
   it('leaves a zero cash balance and left-out holdings out of the slices', async () => {

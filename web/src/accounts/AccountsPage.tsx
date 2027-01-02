@@ -23,6 +23,7 @@ import classes from '../app/listTable.module.css'
 import { RowAction } from '../app/RowAction'
 import { useCollapsed } from '../app/useCollapsed'
 import type { MinorUnits } from '../lib/currency'
+import { addCents } from '../lib/money'
 import { formatScaled } from '../lib/scaled'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { accountSections } from './accountSections'
@@ -33,6 +34,9 @@ import { useAccounts } from './useAccounts'
 
 type Account = components['schemas']['AccountSummary']
 
+/** See {@link addCents}; null when nothing known is added up. */
+type Sum = bigint | number | null
+
 /**
  * Per-currency totals as exact integers: a group can hold accounts in more than one currency. An
  * account of unknown value is counted in `unknown`, not in either total, which is null when no
@@ -40,10 +44,7 @@ type Account = components['schemas']['AccountSummary']
  * the book.
  */
 function totals(accounts: Account[], all: Account[]) {
-  const sums = new Map<
-    string,
-    { balance: bigint | null; available: bigint | null; unknown: number }
-  >()
+  const sums = new Map<string, { balance: Sum; available: Sum; unknown: number }>()
   for (const a of accounts) {
     const currency = a.currency ?? ''
     const sum = sums.get(currency) ?? { balance: null, available: null, unknown: 0 }
@@ -51,18 +52,18 @@ function totals(accounts: Account[], all: Account[]) {
     const available = shownAvailableCents(a)
     if (balance === null || available === null) sum.unknown += 1
     else {
-      sum.balance = (sum.balance ?? 0n) + BigInt(balance)
-      sum.available = (sum.available ?? 0n) + BigInt(available)
+      sum.balance = addCents(sum.balance ?? 0n, balance)
+      sum.available = addCents(sum.available ?? 0n, available)
     }
     sums.set(currency, sum)
   }
   for (const [currency, extra] of repeatedCash(accounts, all, (c) => c.balanceCents)) {
     const sum = sums.get(currency)
-    if (sum && sum.balance !== null) sum.balance -= extra
+    if (sum && sum.balance !== null) sum.balance = addCents(sum.balance, -extra)
   }
   for (const [currency, extra] of repeatedCash(accounts, all, (c) => c.availableCents)) {
     const sum = sums.get(currency)
-    if (sum && sum.available !== null) sum.available -= extra
+    if (sum && sum.available !== null) sum.available = addCents(sum.available, -extra)
   }
   return [...sums.entries()]
 }

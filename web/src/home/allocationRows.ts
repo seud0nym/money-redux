@@ -1,3 +1,4 @@
+import { addCents } from '../lib/money'
 import type { Portfolio } from './PortfolioFrame'
 
 /** The slices with a place of their own; the rest go into "Other". */
@@ -17,7 +18,7 @@ export interface AllocationRows {
   shown: Holding[]
   /** The holdings grouped as "Other", largest first, and what they add up to, exactly. */
   other: Holding[]
-  otherCents: bigint
+  otherCents: bigint | number
   otherShareE6: number | null
 }
 
@@ -41,13 +42,16 @@ export function allocationRows(data: Portfolio): AllocationRows {
     }))
   const all = [...securities, ...cash].filter((h) => h.cents > 0).sort((a, b) => b.cents - a.cents)
   const other = all.slice(OWN_SLICES)
-  const otherCents = other.reduce((sum, h) => sum + BigInt(h.cents), 0n)
+  const otherCents = other.reduce<bigint | number>((sum, h) => addCents(sum, h.cents), 0n)
   // Rounded once, half up, from the sum: adding the rounded shares would add their errors.
-  const total = BigInt(data.totalCents ?? 0)
+  const total = addCents(data.totalCents ?? 0, 0n)
   return {
     shown: all.slice(0, OWN_SLICES),
     other,
     otherCents,
-    otherShareE6: total > 0n ? Number((otherCents * 2_000_000n + total) / (2n * total)) : null,
+    otherShareE6:
+      typeof otherCents === 'bigint' && typeof total === 'bigint' && total > 0n
+        ? Number((otherCents * 2_000_000n + total) / (2n * total))
+        : null,
   }
 }

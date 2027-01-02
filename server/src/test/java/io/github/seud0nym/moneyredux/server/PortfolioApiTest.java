@@ -237,9 +237,12 @@ class PortfolioApiTest extends ScheduleApiTestBase {
     return out;
   }
 
+  /** A figure as the API sends it: a quantity or price as a decimal string, cents as a number. */
   private static void assertNumber(long expected, JsonNode node, String field) {
     assertFalse(isNull(node, field), field + " must not be null");
-    assertEquals(expected, node.get(field).asLong(), field);
+    boolean scaled = field.endsWith("E8") || field.endsWith("E10");
+    assertEquals(scaled, node.get(field).isTextual(), field + " as a string");
+    assertEquals(Long.toString(expected), node.get(field).asText(), field);
   }
 
   private static void assertNullField(JsonNode node, String field) {

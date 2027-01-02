@@ -1,6 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.javalin.openapi.OpenApiNullable;
+import io.javalin.openapi.OpenApiPropertyType;
 
 /**
  * One security of the {@link Portfolio}, its holdings in all the accounts added up.
@@ -25,10 +27,16 @@ public record PortfolioSecurity(
     String securityName,
     @OpenApiNullable String symbol,
     String currency,
-    @OpenApiNullable Long quantityE8,
+    @OpenApiPropertyType(definedBy = String.class)
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        @OpenApiNullable
+        Long quantityE8,
     @OpenApiNullable Long marketValueCents,
     @OpenApiNullable Long costBasisCents,
-    @OpenApiNullable Long averageCostE10,
+    @OpenApiPropertyType(definedBy = String.class)
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        @OpenApiNullable
+        Long averageCostE10,
     @OpenApiNullable Long gainE6,
     @OpenApiNullable Long shareE6,
     @OpenApiNullable LeftOut leftOut) {}

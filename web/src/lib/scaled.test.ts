@@ -8,6 +8,7 @@ describe('formatScaled', () => {
   })
 
   it('keeps every digit of a large value, which a float would round', () => {
+    expect(formatScaled('9007199254740993', 10, 'en-US', 2, 10)).toBe('900,719.9254740993')
     expect(formatScaled(9007199254740993n, 10, 'en-US', 2, 10)).toBe('900,719.9254740993')
   })
 
@@ -17,6 +18,18 @@ describe('formatScaled', () => {
 
   it('uses the locale’s separators', () => {
     expect(formatScaled(1_234_500_000_000, 8, 'de-DE')).toBe('12.345')
+  })
+})
+
+describe('a number past 2^53 - 1, which may have lost digits', () => {
+  it.each([Infinity, 2 ** 53])('is said to be more than the limit: %d', (n) => {
+    expect(formatScaled(n, 2, 'en-US')).toBe('>90,071,992,547,409.91')
+    expect(formatScaled(-n, 2, 'en-US')).toBe('<-90,071,992,547,409.91')
+  })
+
+  it('is exact up to the limit, and a dash when nothing is known', () => {
+    expect(formatScaled(Number.MAX_SAFE_INTEGER, 2, 'en-US')).toBe('90,071,992,547,409.91')
+    expect(formatScaled(NaN, 2, 'en-US')).toBe('\u2014')
   })
 })
 
