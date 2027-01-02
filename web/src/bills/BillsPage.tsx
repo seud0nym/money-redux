@@ -3,7 +3,7 @@ import { IconCalendarCog, IconCheck, IconPencil, IconPlayerSkipForward } from '@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
-import { errorText } from '../api/errors'
+import { errorText, readFailure } from '../api/errors'
 import { RowAction } from '../app/RowAction'
 import { dateFormatter } from '../lib/date'
 import { Amount } from '../app/Amount'
@@ -125,7 +125,7 @@ function BillsSection({ units, locale }: { units: MinorUnits; locale?: string })
         </Alert>
       )}
       {bills.isPending && <Loader aria-label={t('bills.loading')} />}
-      {bills.isError && <Alert color="red">{t('bills.failed')}</Alert>}
+      {bills.isError && <Alert color="red">{readFailure(t, t('bills.failed'), bills.error)}</Alert>}
       {bills.data && bills.data.length === 0 && <Text c="dimmed">{t('bills.empty')}</Text>}
       {bills.data && bills.data.length > 0 && (
         <Table className={classes.table}>

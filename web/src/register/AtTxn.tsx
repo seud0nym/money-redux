@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
+import { readFailure } from '../api/errors'
 import { TXN_PARAM } from './place'
 import type { Start } from './place'
 import { isNotFound, useTxnPlace } from './useEntry'
@@ -43,7 +44,7 @@ function Placed({ uid, txn, children }: AtTxnProps & { txn: string }) {
     return (
       <Alert color="red">
         <Group justify="space-between">
-          <Text size="sm">{t('register.failed')}</Text>
+          <Text size="sm">{readFailure(t, t('register.failed'), error)}</Text>
           <Button size="xs" variant="default" onClick={() => void refetch()}>
             {t('register.retry')}
           </Button>

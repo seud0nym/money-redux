@@ -2,7 +2,7 @@ import { Alert, Anchor, Loader, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { isNoBaseCurrency } from '../api/errors'
+import { isNoBaseCurrency, readFailure } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { components } from '../api/schema'
 import type { MinorUnits } from '../lib/currency'
@@ -37,7 +37,9 @@ export function PortfolioFrame({
     )
   }
   if (portfolio.isError || units.isError) {
-    return <Alert color="red">{t('home.investments.failed')}</Alert>
+    return (
+      <Alert color="red">{readFailure(t, t('home.investments.failed'), portfolio.error)}</Alert>
+    )
   }
   const { data } = portfolio
   const none = data.accounts === 0 && (data.valueOnly?.accounts ?? 0) === 0

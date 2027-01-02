@@ -14,6 +14,7 @@ import { IconPencil } from '@tabler/icons-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { readFailure } from '../api/errors'
 import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
@@ -189,14 +190,15 @@ function AccountGroup({
 
 export function AccountsPage() {
   const { t } = useTranslation()
-  const { data, isPending, isError } = useAccounts()
+  const { data, error, isPending, isError } = useAccounts()
   const units = useMinorUnits()
   const [showClosed, setShowClosed] = useState(false)
   const locale = useFormatLocale()
   const collapse = useCollapsed('money-redux.accounts.collapsed')
 
   if (isPending || units.isPending) return <Loader aria-label={t('accounts.loading')} />
-  if (isError || units.isError) return <Alert color="red">{t('accounts.failed')}</Alert>
+  if (isError || units.isError)
+    return <Alert color="red">{readFailure(t, t('accounts.failed'), error)}</Alert>
 
   const groups = data.groups ?? []
   const all = data.accounts ?? []

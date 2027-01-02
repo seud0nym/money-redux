@@ -3,7 +3,7 @@ import { IconChevronDown } from '@tabler/icons-react'
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { errorText } from '../api/errors'
+import { errorText, readFailure } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
 import { BillName, billName } from '../bills/billName'
@@ -147,7 +147,8 @@ function Bills({
   onPick: (bill: Bill) => void
 }) {
   const { t } = useTranslation()
-  if (query.isError) return <Note text={t('register.common.billsFailed')} />
+  if (query.isError)
+    return <Note text={readFailure(t, t('register.common.billsFailed'), query.error)} />
   if (!query.data || !units) return <Note text={t('register.common.loading')} />
   // Nothing owed counts as money out, as the Bills page takes it.
   const bills = query.data.filter(

@@ -86,6 +86,17 @@ describe('numbers past 2^53 in an answer', () => {
     },
   )
 
+  it('lets the answer to a write through, as the write is done', async () => {
+    const options = answering('{"txnUid":"v-1","amountCents":9007199254740992}')
+    const params = { path: { uid: 'a-1' } }
+    const { data } = await api.POST('/api/accounts/{uid}/valuations', {
+      ...options,
+      params,
+      body: {} as never,
+    })
+    expect(data?.txnUid).toBe('v-1')
+  })
+
   it('takes the largest amount that is exact, and numbers that are not whole', async () => {
     const body = '{"accounts":[{"uid":"a-1","valueCents":9007199254740991,"cashCents":0.5}]}'
     const { data } = await api.GET('/api/investments', answering(body))

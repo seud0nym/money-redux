@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
+import { holdsInexact } from '../api/exact'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import { useRefresh } from '../register/useEntry'
@@ -57,7 +58,9 @@ function reread(client: QueryClient, accountUid: string, uid: string) {
 async function keep(client: QueryClient, detail: StatementDetail) {
   const key = detailKey(detail.statement?.uid ?? '')
   await client.cancelQueries({ queryKey: key })
-  client.setQueryData(key, detail)
+  // With an amount not read exactly, it is read again instead, which says so.
+  if (holdsInexact(detail)) void client.invalidateQueries({ queryKey: key })
+  else client.setQueryData(key, detail)
 }
 
 /** Starts a statement, or replaces an unfinished one's details at the version read. */

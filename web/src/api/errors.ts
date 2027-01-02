@@ -59,6 +59,15 @@ export function fieldName(t: TFunction, path?: string): string {
   return named(path)
 }
 
+/**
+ * What a screen says when it could not be read: that an amount is too large, as reading again cannot help, or
+ * else `text`, its own words for a failed read.
+ */
+export function readFailure(t: TFunction, text: string, ...errors: unknown[]): string {
+  const tooLarge = errors.some((e) => e instanceof ApiError && e.code === 'FIGURE_TOO_LARGE')
+  return tooLarge ? t('errors.FIGURE_TOO_LARGE') : text
+}
+
 /** The text for an error: an {@link ApiError}'s code and parameters, else a generic message. */
 export function errorText(t: TFunction, err: unknown): string {
   if (

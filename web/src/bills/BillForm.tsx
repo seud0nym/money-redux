@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUnsavedDraft } from '../app/unsaved'
 import { useAccounts } from '../accounts/useAccounts'
-import { errorText } from '../api/errors'
+import { errorText, readFailure } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
 import { dateFormatter, today } from '../lib/date'
@@ -110,7 +110,9 @@ function BillSession({ uid, from }: { uid?: string; from?: TxnDetail }) {
   if (accounts.isError || units.isError || (schedule.isError && !snapshot)) {
     return (
       <Alert color="red">
-        {schedule.isError ? errorText(t, schedule.error) : t('bills.failed')}
+        {schedule.isError
+          ? errorText(t, schedule.error)
+          : readFailure(t, t('bills.failed'), accounts.error)}
       </Alert>
     )
   }

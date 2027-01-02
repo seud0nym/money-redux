@@ -669,9 +669,13 @@ final class InvestmentsHandler {
               .fetch(TXN.AMOUNT_CENTS)) {
         running = Math.addExact(running, later);
       }
-      return amount;
-    } catch (ArithmeticException e) {
-      throw RequestBody.badRequest("valueCents");
+      // The adjustment is an amount like any other, which the API takes only up to this.
+      if (Math.abs(amount) <= RequestBody.MAX_INTEGER) {
+        return amount;
+      }
+    } catch (ArithmeticException _) {
+      // Refused below.
     }
+    throw RequestBody.badRequest("valueCents");
   }
 }

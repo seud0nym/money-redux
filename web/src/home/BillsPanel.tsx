@@ -1,6 +1,7 @@
 import { Alert, Anchor, Badge, Loader, Table, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { readFailure } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
 import { BillName } from '../bills/billName'
@@ -22,7 +23,8 @@ function NextBills() {
   const locale = useFormatLocale()
 
   if (bills.isPending || units.isPending) return <Loader aria-label={t('bills.loading')} />
-  if (bills.isError || units.isError) return <Alert color="red">{t('bills.failed')}</Alert>
+  if (bills.isError || units.isError)
+    return <Alert color="red">{readFailure(t, t('bills.failed'), bills.error)}</Alert>
   if (bills.data.length === 0) return <Text c="dimmed">{t('bills.empty')}</Text>
 
   const date = dateFormatter(locale)

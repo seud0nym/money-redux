@@ -627,6 +627,28 @@ describe('ticking off', () => {
     expect(box('Canary Rent')).not.toBeChecked()
     expect(sent('GET', '/api/statements/{uid}').length).toBeGreaterThan(reads)
   })
+
+  it('does not show an amount from the answer to a tick that was not read exactly', async () => {
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    const reads = sent('GET', '/api/statements/{uid}').length
+    let arrive = () => {}
+    const held = new Promise<void>((resolve) => (arrive = resolve))
+    override = async (c) => {
+      if (c.path === '/api/statements/{uid}/ticks') {
+        return { data: { statement: { ...figures(statements[0]), differenceCents: 2 ** 53 } } }
+      }
+      // The read after the tick, held so that what shows before it is what the answer left.
+      if (c.method === 'GET' && c.path === '/api/statements/{uid}') await held
+      return undefined as never
+    }
+    await user.click(box('Canary Rent'))
+    await waitFor(() => expect(sent('GET', '/api/statements/{uid}').length).toBeGreaterThan(reads))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(difference()).not.toHaveTextContent('90,071,992,547,409.92')
+    arrive()
+  })
 })
 
 describe('after something changed elsewhere', () => {

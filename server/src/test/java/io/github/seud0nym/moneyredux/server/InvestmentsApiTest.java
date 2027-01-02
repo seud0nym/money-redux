@@ -2057,8 +2057,12 @@ class InvestmentsApiTest {
           post(valuations(v), valuationBody("2024-01-01", value), 400), "valueCents", "too large");
     }
     assertEquals(0, count("select count(*) from txn"));
-    post(valuations(v), valuationBody("2024-01-01", -MAX_CENTS), 201);
-    post(valuations(v), valuationBody("2024-01-02", MAX_CENTS), 201);
+    post(valuations(v), valuationBody("2024-01-01", MAX_CENTS), 201);
+    // The value is small enough, but not the adjustment to it from the value before.
+    assertBadRequest(
+        post(valuations(v), valuationBody("2024-01-02", -1), 400), "valueCents", "adjustment");
+    assertEquals(1, count("select count(*) from txn"));
+    post(valuations(v), valuationBody("2024-01-02", 0), 201);
   }
 
   // ---- 10. account list (issue 454) ------------------------------------------------------------

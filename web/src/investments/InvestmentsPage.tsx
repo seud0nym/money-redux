@@ -17,7 +17,7 @@ import { IconCoin } from '@tabler/icons-react'
 import { useState, type ReactElement, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { errorText } from '../api/errors'
+import { errorText, readFailure } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseScaled } from '../lib/amount'
 import { Amount, UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
@@ -516,14 +516,15 @@ function GrandTotals({
 
 export function InvestmentsPage() {
   const { t } = useTranslation()
-  const { data, isPending, isError } = useInvestments()
+  const { data, error, isPending, isError } = useInvestments()
   const units = useMinorUnits()
   const [showClosed, setShowClosed] = useState(false)
   const locale = useFormatLocale()
   const collapse = useCollapsed('money-redux.investments.collapsed')
 
   if (isPending || units.isPending) return <Loader aria-label={t('investments.loading')} />
-  if (isError || units.isError) return <Alert color="red">{t('investments.failed')}</Alert>
+  if (isError || units.isError)
+    return <Alert color="red">{readFailure(t, t('investments.failed'), error)}</Alert>
 
   const shown = data.filter((a) => showClosed || !a.closed)
   return (

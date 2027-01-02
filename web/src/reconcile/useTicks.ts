@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
+import { holdsInexact } from '../api/exact'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import { withTicks } from './statement'
@@ -44,7 +45,10 @@ export function useTicks(accountUid: string, uid: string) {
         if (error || !data) throw apiError(error)
         answered.current = data.statement?.version ?? 0
         await client.cancelQueries({ queryKey: key })
-        client.setQueryData<StatementDetail>(key, (d) => d && withTicks(d, data))
+        // With an amount not read exactly, the read below says so.
+        if (!holdsInexact(data)) {
+          client.setQueryData<StatementDetail>(key, (d) => d && withTicks(d, data))
+        }
         setPending(new Map(queue.current))
       }
     } catch (err) {

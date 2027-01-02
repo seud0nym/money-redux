@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { hasUnsaved } from '../app/unsaved'
+import { ApiError } from '../api/errors'
 import { createQueryClient } from '../api/queryClient'
 import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
@@ -538,6 +539,14 @@ describe('investments page', () => {
     get.mockResolvedValue({ data: undefined, error: { code: 'INTERNAL_ERROR', params: {} } })
     renderPage()
     expect(await screen.findByText('The investments could not be loaded.')).toBeInTheDocument()
+  })
+
+  it('says when that is because an amount is too large to show exactly', async () => {
+    get.mockRejectedValue(new ApiError('FIGURE_TOO_LARGE'))
+    renderPage()
+    const text = /^An amount here is too large to be shown exactly/
+    // After the one retry of a failed read.
+    expect(await screen.findByText(text, {}, { timeout: 3000 })).toBeInTheDocument()
   })
 })
 
