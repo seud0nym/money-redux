@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.jooq.impl.DSL;
@@ -508,6 +509,7 @@ final class InvestmentsHandler {
       throw new ApiException(400, ErrorCode.BAD_REQUEST, Map.of("field", "uid"));
     }
     String uid = ctx.pathParam("uid");
+    AtomicBoolean wrote = new AtomicBoolean();
     ValuationItem created =
         ServerApp.dsl(ctx)
             .transactionResult(
@@ -569,8 +571,12 @@ final class InvestmentsHandler {
                       .set(TXN_SPLIT.LINE_NO, 0L)
                       .set(TXN_SPLIT.AMOUNT_CENTS, amount)
                       .execute();
+                  wrote.set(true);
                   return new ValuationItem(txnUid, postedOn, amount, valueCents);
                 });
+    if (wrote.get()) {
+      TransactionsHandler.changed(ctx, created.txnUid(), ChangeMessage.CREATED);
+    }
     ctx.status(201).json(created);
   }
 

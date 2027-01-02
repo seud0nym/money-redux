@@ -1,4 +1,4 @@
-import { QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider, useQueries } from '@tanstack/react-query'
 import { act, render, screen } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,7 +6,7 @@ import { createQueryClient } from '../api/queryClient'
 import { resetUnauthorized, useUnauthorized } from '../api/session'
 import { BOOK_STATE_KEY } from '../book/useBook'
 import { createI18n } from '../i18n'
-import { reconnectDelay, useImportEvents } from './useImport'
+import { CHANGE_BATCH_MS, reconnectDelay, useImportEvents } from './useImport'
 
 class FakeSocket {
   static all: FakeSocket[] = []
@@ -193,9 +193,6 @@ describe('the window WebSocket', () => {
     const send = (message: object) =>
       act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify(message) }))
 
-    send({ type: 'change', entity: 'payee', uid: 'CANARY-uid', action: 'updated' })
-    expect(invalidated()).toEqual([])
-
     send({ type: 'change', entity: 'security', uid: 'CANARY-uid', action: 'updated' })
     expect(invalidated()).toEqual(keys.slice(0, 4))
   })
@@ -272,6 +269,82 @@ describe('the window WebSocket', () => {
     expect(keys.filter((k) => client.getQueryState([k])?.isInvalidated)).toEqual(refreshed)
     expect(client.getQueryState(['schedule', 'CANARY-uid'])?.isInvalidated).toBe(true)
     expect(client.getQueryState(['schedule', 'CANARY-other'])?.isInvalidated).toBe(false)
+  })
+
+  describe('after a change that many pages show', () => {
+    // What the page open in this window shows: each is read once as it mounts.
+    const shown = [
+      ['accounts'],
+      ['account', 'CANARY-uid'],
+      ['register', 'CANARY-uid'],
+      ['forecast', null],
+      ['statement', 'CANARY-uid'],
+      ['investments'],
+      ['bills'],
+      ['payees', 'CANARY-q'],
+      ['categories', 'CANARY-q'],
+    ]
+
+    async function watch() {
+      const reads = shown.map(() => vi.fn(() => Promise.resolve([])))
+      function Page() {
+        useImportEvents()
+        useQueries({ queries: shown.map((queryKey, i) => ({ queryKey, queryFn: reads[i] })) })
+        return null
+      }
+      const page = render(
+        <QueryClientProvider client={createQueryClient()}>
+          <Page />
+        </QueryClientProvider>,
+      )
+      await flush()
+      return { page, counts: () => reads.map((read) => read.mock.calls.length) }
+    }
+
+    const send = (entity: string) => {
+      const message = { type: 'change', entity, uid: 'CANARY-uid', action: 'updated' }
+      act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify(message) }))
+    }
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+    it.each(['transaction', 'account', 'payee', 'category'])(
+      'reads what is on screen again: %s',
+      async (entity) => {
+        const { counts } = await watch()
+        expect(counts()).toEqual(shown.map(() => 1))
+
+        send(entity)
+        await wait(CHANGE_BATCH_MS)
+
+        expect(counts()).toEqual(shown.map(() => 2))
+      },
+    )
+
+    it('reads once for many writes in a row, and again for one after', async () => {
+      const { counts } = await watch()
+
+      for (let i = 0; i < 5; i++) {
+        send('transaction')
+        await wait(CHANGE_BATCH_MS / 10)
+      }
+      send('account')
+      await wait(CHANGE_BATCH_MS)
+      expect(counts()).toEqual(shown.map(() => 2))
+
+      send('transaction')
+      await wait(CHANGE_BATCH_MS)
+      expect(counts()).toEqual(shown.map(() => 3))
+    })
+
+    it('drops the read when the window goes away', async () => {
+      const { page, counts } = await watch()
+
+      send('transaction')
+      page.unmount()
+      await wait(CHANGE_BATCH_MS)
+
+      expect(counts()).toEqual(shown.map(() => 1))
+    })
   })
 
   it('ignores a change to an entity it does not know', () => {

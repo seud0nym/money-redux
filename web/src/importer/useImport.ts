@@ -92,6 +92,16 @@ export const SOCKET_GRACE_MS = 10_000
  */
 export const SOCKET_SILENCE_MS = 7_000
 
+/**
+ * How long a change to a transaction, account, payee or category waits for others before the window
+ * reads what it shows again, so that many writes in a row are read once. A write that keeps coming
+ * is still read each time the wait ends.
+ */
+export const CHANGE_BATCH_MS = 1_000
+
+/** The changes after which a window reads everything it shows again. */
+const READ_ALL = ['transaction', 'account', 'payee', 'category']
+
 /** The wait before try number `attempt` (0 for the first retry after a drop). */
 export function reconnectDelay(attempt: number) {
   return RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)]
@@ -238,7 +248,8 @@ const SOCKET_SESSION_ENDED = 4401
  * Holds the server's WebSocket open for the whole window, as the standalone server needs: it shuts
  * down when no window holds one. Reconnects with backoff after a drop or a silence, and stops on a 401
  * (a browser does not show a socket's handshake status, so a socket that never opened is followed by
- * a plain request to find out). A change to a security refetches the queries that show securities.
+ * a plain request to find out). A change message refetches the queries that show what changed, as
+ * sent to every window, the one that made the change among them.
  * After a reconnect it refetches every query only if the server's change number, or its day, has
  * moved since the window last read everything.
  * It also listens for the import's progress: the import screen shows it, and when a run finishes
@@ -268,6 +279,8 @@ export function useImportEvents(): boolean {
     let probe: AbortController | undefined
     let grace: ReturnType<typeof setTimeout> | undefined
     let silence: ReturnType<typeof setTimeout> | undefined
+    // The read owed for the changes heard since the last one, or undefined.
+    let batch: ReturnType<typeof setTimeout> | undefined
 
     /** Counts from the last message, over however many tries it takes to hear the next. */
     const startGrace = () => {
@@ -388,6 +401,18 @@ export function useImportEvents(): boolean {
           }
           return
         }
+        // A transaction, an account, a payee or a category changed. Balances, names and what follows
+        // from them show in registers, bills, the forecast, statements, investments and reports, so
+        // everything shown is read again. An open editor keeps what it first read, and a
+        // statement's ticks still being sent stay ticked, so its next save is refused as stale
+        // rather than anything typed being lost.
+        if (message.type === 'change' && READ_ALL.includes(message.entity ?? '')) {
+          batch ??= setTimeout(() => {
+            batch = undefined
+            void client.invalidateQueries()
+          }, CHANGE_BATCH_MS)
+          return
+        }
         // A schedule changed, or one of its bills was entered: by a window, or by the server when due.
         if (message.type === 'change' && message.entity === 'schedule') {
           refreshAfterBill(client)
@@ -473,6 +498,7 @@ export function useImportEvents(): boolean {
       clearTimeout(retry)
       clearTimeout(grace)
       clearTimeout(silence)
+      clearTimeout(batch)
       probe?.abort()
       socket?.close()
     }
