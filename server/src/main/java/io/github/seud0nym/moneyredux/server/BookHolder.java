@@ -107,6 +107,10 @@ public final class BookHolder implements AutoCloseable {
 
   private final ReentrantReadWriteLock rw = new ReentrantReadWriteLock();
   private final ReentrantLock attempts = new ReentrantLock(true);
+
+  /** {@link #LOCK_WAIT_SECONDS} in milliseconds; only tests shorten it. */
+  long lockWaitMillis = TimeUnit.SECONDS.toMillis(LOCK_WAIT_SECONDS);
+
   private final List<Consumer<BookStatus>> listeners = new CopyOnWriteArrayList<>();
   private final List<Consumer<ImportStatus>> importListeners = new CopyOnWriteArrayList<>();
 
@@ -659,7 +663,7 @@ public final class BookHolder implements AutoCloseable {
   private Lock writeLockInTime() {
     Lock write = rw.writeLock();
     try {
-      if (!write.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
+      if (!write.tryLock(lockWaitMillis, TimeUnit.MILLISECONDS)) {
         throw conflict(ErrorCode.BOOK_BUSY);
       }
     } catch (InterruptedException e) {
@@ -961,8 +965,9 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * Locks: closes the book, which zeroes its data key, and shows the unlock screen in every window.
-   * Already locked: nothing changes.
+   * Locks: closes the book, which zeroes its data key, shows the unlock screen in every window, and
+   * discards an encrypt or rotation not yet confirmed. Already locked: nothing changes. A refused
+   * lock leaves the change pending.
    *
    * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_NOT_ENCRYPTED}, or {@code BOOK_BUSY}
    *     while an import runs or book requests do not end in time, 423 {@code BOOK_DAMAGED}
@@ -987,7 +992,6 @@ public final class BookHolder implements AutoCloseable {
       if (now != BookState.UNLOCKED) {
         return status();
       }
-      dropRekeyPending();
       Lock write = writeLockInTime();
       boolean locked = false;
       try {
@@ -996,6 +1000,7 @@ public final class BookHolder implements AutoCloseable {
         }
         enter(BookState.LOCKED);
         locked = true;
+        dropRekeyPending();
         dropClaim();
         closeOpenBook();
       } finally {
