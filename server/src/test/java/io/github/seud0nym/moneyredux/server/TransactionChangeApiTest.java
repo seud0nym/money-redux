@@ -84,7 +84,7 @@ class TransactionChangeApiTest extends ScheduleApiTestBase {
 
   @Test
   void eachInvestmentTransactionWriteSendsOneMessage() throws Exception {
-    String shares = account("CANARY_SHARES", "investment");
+    String shares = account("CANARY_OTHER shares", "investment");
     connect();
     String uid = Uid.next();
     ObjectNode dividend =
@@ -112,7 +112,7 @@ class TransactionChangeApiTest extends ScheduleApiTestBase {
 
   @Test
   void aValuationSendsOneMessage() throws Exception {
-    String home = account("CANARY_HOME", "asset");
+    String home = account("CANARY_OTHER home", "asset");
     exec("update account set is_value_only = 1 where uid = ?", home);
     connect();
     String uid = Uid.next();
