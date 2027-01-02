@@ -1,6 +1,6 @@
 import { Alert, List, Loader, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
-import { isNoBaseCurrency, readFailure } from '../api/errors'
+import { isNoBaseCurrency } from '../api/errors'
 import type { ForecastSet } from './forecast'
 import type { ForecastView } from './useForecastView'
 
@@ -20,9 +20,7 @@ export function ForecastStatus({ view }: { view: ForecastView }) {
         </Alert>
       )}
       {choice.saveFailed && <Alert color="yellow">{t('bills.forecast.choiceNotSaved')}</Alert>}
-      {accounts.isError && (
-        <Alert color="red">{readFailure(t, t('accounts.failed'), accounts.error)}</Alert>
-      )}
+      {accounts.isError && <Alert color="red">{t('accounts.failed')}</Alert>}
       {accounts.data && open.length === 0 && <Text c="dimmed">{t('accounts.empty')}</Text>}
       {chosen !== null && chosen.length === 0 && open.length > 0 && (
         <Text c="dimmed">{t('bills.forecast.nonePicked')}</Text>
@@ -36,9 +34,7 @@ export function ForecastStatus({ view }: { view: ForecastView }) {
       {/* With no accounts either, the line above already says why there is nothing. */}
       {isNoBaseCurrency(forecast.error)
         ? open.length > 0 && <Text c="dimmed">{t('errors.NO_BASE_CURRENCY')}</Text>
-        : forecast.isError && (
-            <Alert color="red">{readFailure(t, t('bills.forecast.failed'), forecast.error)}</Alert>
-          )}
+        : forecast.isError && <Alert color="red">{t('bills.forecast.failed')}</Alert>}
     </>
   )
 }

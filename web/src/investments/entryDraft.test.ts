@@ -286,6 +286,23 @@ describe('editing one that was read', () => {
     expect(toInvestmentSave({ ...d, total: '5' }, ctx).input).toMatchObject(big)
   })
 
+  it('does not save an amount that was not read exactly, unless it is typed again', () => {
+    const d = draftFromDetail(detail({ totalCents: Infinity }), '', ctx)
+    const refused = { code: 'AMOUNT_INVALID', params: { field: 'totalCents' } }
+    expect(() => toInvestmentSave({ ...d, memo: 'Canary new' }, ctx)).toThrow(
+      expect.objectContaining(refused),
+    )
+    expect(() => toInvestmentSave({ ...d, commission: '1' }, ctx)).toThrow(
+      expect.objectContaining(refused),
+    )
+    expect(toInvestmentSave({ ...d, total: '5' }, ctx).input.totalCents).toBe(500)
+  })
+
+  it('leaves the total as it is when the accrued interest was not read exactly', () => {
+    const d = draftFromDetail(detail({ accruedInterestCents: -Infinity }), '', ctx)
+    expect(settle({ ...d, quantity: '36' }, 'quantity', ctx).total).toBe(d.total)
+  })
+
   it('works out a price past 2^53, but no amount', () => {
     const typed = { quantity: '1', price: '', total: '1000000.01' }
     expect(settle(draft(typed), 'total', ctx).price).toBe('1000000.01')

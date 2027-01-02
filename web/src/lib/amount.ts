@@ -1,3 +1,5 @@
+import { formatInteger } from './scaled'
+
 /** The locale's decimal and group separators. */
 function separators(locale?: string): { decimal: string; group: string } {
   const parts = new Intl.NumberFormat(locale, { useGrouping: true }).formatToParts(12345.6)
@@ -87,7 +89,8 @@ export function parseScaled(text: string, digits: number, locale?: string): bigi
 
 /**
  * Integer minor units as a plain number to edit: no currency symbol and no grouping, exactly
- * `digits` decimals with the locale's decimal separator, negative with a leading "-".
+ * `digits` decimals with the locale's decimal separator, negative with a leading "-". An amount that was not read
+ * exactly is text that {@link parseAmount} refuses, so that saving it unchanged cannot change or clear it.
  */
 export function formatAmountInput(
   cents: bigint | number | string,
@@ -95,12 +98,7 @@ export function formatAmountInput(
   locale?: string,
 ): string {
   const { decimal } = separators(locale)
-  const value = BigInt(cents)
-  const negative = value < 0n
-  const padded = (negative ? -value : value).toString().padStart(digits + 1, '0')
-  const whole = padded.slice(0, padded.length - digits)
-  const fraction = padded.slice(padded.length - digits)
-  return `${negative ? '-' : ''}${whole}${digits ? `${decimal}${fraction}` : ''}`
+  return formatInteger({ format: (text) => text.replace('.', decimal) }, cents, digits)
 }
 
 /**

@@ -1,5 +1,5 @@
 import { createI18n, PSEUDO_LOCALE } from '../i18n'
-import { ApiError, apiError, errorText, fieldName, readFailure } from './errors'
+import { ApiError, apiError, errorText, fieldName } from './errors'
 
 const { t } = createI18n('en')
 
@@ -54,18 +54,6 @@ describe('fieldName', () => {
     expect(fieldName(t, 'CANARY_FIELD')).toBe('A field')
     expect(fieldName(t, 'splits[0].CANARY_FIELD')).not.toContain('CANARY')
     expect(fieldName(t, 'CANARY_FIELD')).not.toContain('CANARY')
-  })
-})
-
-describe('readFailure', () => {
-  it('says that an amount is too large, and keeps the words of the screen for the rest', () => {
-    const tooLarge = new ApiError('FIGURE_TOO_LARGE')
-    expect(readFailure(t, 'Canary not read.', null, tooLarge)).toBe(
-      'An amount here is too large to be shown exactly, so it is not shown.',
-    )
-    expect(readFailure(t, 'Canary not read.', new ApiError('INTERNAL_ERROR'))).toBe(
-      'Canary not read.',
-    )
   })
 })
 

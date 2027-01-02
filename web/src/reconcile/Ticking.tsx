@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
 import { formatMoney } from '../lib/money'
+import { isExact } from '../lib/scaled'
 import { NO_TARGET } from '../register/draft'
 import type { EntryContext, Target } from '../register/draft'
 import { TargetPicker } from '../register/pickers'
@@ -198,7 +199,8 @@ export function Ticking({
               <Button
                 size="xs"
                 variant="default"
-                disabled={waiting}
+                // The server takes no adjustment past the limit: the details must be put right.
+                disabled={waiting || !isExact(adjustmentCents)}
                 onClick={() => setAdjusting(true)}
               >
                 {t('reconcile.adjust.button')}

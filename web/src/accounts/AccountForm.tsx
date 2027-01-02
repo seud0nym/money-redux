@@ -17,7 +17,7 @@ import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useUnsavedDraft } from '../app/unsaved'
-import { ApiError, apiError, errorText, readFailure } from '../api/errors'
+import { ApiError, apiError, errorText } from '../api/errors'
 import { useCurrencyCodes, useMinorUnits } from '../api/useCurrencies'
 import { today } from '../lib/date'
 import { useFormatLocale } from '../settings/FormatSettings'
@@ -68,11 +68,7 @@ function AccountSession({ uid }: { uid?: string }) {
   // An error shows only when there is nothing to show instead: a failed background read keeps the form.
   const failed = (q: { isError: boolean; data?: unknown }) => q.isError && q.data === undefined
   if (failed(units) || failed(codes) || failed(list) || (uid && !snapshot && account.isError)) {
-    return (
-      <Alert color="red">
-        {readFailure(t, t('accounts.form.loadFailed'), list.error, account.error)}
-      </Alert>
-    )
+    return <Alert color="red">{t('accounts.form.loadFailed')}</Alert>
   }
   if (!units.data || !codes.data || !list.data || (uid && !snapshot)) {
     return <Loader aria-label={t('accounts.form.loading')} />

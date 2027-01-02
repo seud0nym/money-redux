@@ -8,12 +8,48 @@ import {
   signedInAgainLater,
 } from './session'
 import { ApiError } from './errors'
-import { holdsInexact } from './exact'
 import type { paths } from './schema'
 import { BUILD_HEADER, webBuild } from './webBuild'
 import { bookForgottenLater, bookHeaders, bookTurnedLater } from './whichBook'
 
 const client = createClient<paths>({ baseUrl: '' })
+
+/**
+ * Marks each whole number of an answer past 2^53 - 1, which `JSON.parse` may have changed, as Infinity with its
+ * sign, so that no screen takes it for an exact figure: sums with it stay marked, and it is shown as more than
+ * the limit. The rest of the answer is used as it is, so that one such figure blocks nothing else. Quantities and
+ * prices arrive as strings, so only a money amount can be that large, and only from an import or a sum: the server
+ * takes none (docs/architecture.md, Large numbers).
+ */
+function markInexact(value: unknown): unknown {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && !Number.isSafeInteger(value) ? value * Infinity : value
+  }
+  if (typeof value === 'object' && value !== null) {
+    const holder = value as Record<string, unknown>
+    for (const key of Object.keys(holder)) holder[key] = markInexact(holder[key])
+  }
+  return value
+}
+
+/** Whether a body holds a figure marked by {@link markInexact}, which JSON would send as null. */
+function holdsMarked(value: unknown): boolean {
+  if (typeof value === 'number') return !Number.isFinite(value)
+  return typeof value === 'object' && value !== null && Object.values(value).some(holdsMarked)
+}
+
+/** Sends a request and marks its answer. One that would send back a figure not read exactly is not sent. */
+async function exactly<F extends (...args: never[]) => Promise<unknown>>(
+  send: F,
+  args: Parameters<F>,
+) {
+  if (holdsMarked((args[1] as { body?: unknown } | undefined)?.body)) {
+    throw new ApiError('FIGURE_TOO_LARGE')
+  }
+  const answer = await send(...args)
+  markInexact((answer as { data?: unknown }).data)
+  return answer
+}
 
 /**
  * A request whose answer is an error once the window has signed in again, or turned to another book:
@@ -25,7 +61,7 @@ function forTheseScreens<F extends (...args: never[]) => Promise<unknown>>(send:
   return (async (...args: Parameters<F>) => {
     const signedInAgain = signedInAgainLater()
     const bookTurned = bookTurnedLater()
-    const answer = await send(...args)
+    const answer = await exactly(send, args)
     if (signedInAgain()) throw new ApiError('UNAUTHORIZED')
     if (bookTurned()) throw new ApiError('BOOK_CLOSED')
     return answer
@@ -41,32 +77,15 @@ function forThisSignIn<F extends (...args: never[]) => Promise<unknown>>(send: F
   return (async (...args: Parameters<F>) => {
     const signedInAgain = signedInAgainLater()
     const sessionEnded = bookForgottenLater()
-    const answer = await send(...args)
+    const answer = await exactly(send, args)
     if (signedInAgain() || sessionEnded()) throw new ApiError('UNAUTHORIZED')
     return answer
   }) as F
 }
 
-/**
- * For a read: refused if it holds a number that was not read exactly, so that no screen shows a wrong figure as
- * if it were right. Quantities and prices arrive as strings, so only a money amount can be that large, and only
- * from an import or worked out from others, such as a balance (docs/architecture.md, Large numbers). The answer
- * to a write is let through: the write is done, and must not look refused.
- */
-function exactly<F extends (...args: never[]) => Promise<unknown>>(send: F): F {
-  return (async (...args: Parameters<F>) => {
-    const answer = await send(...args)
-    if (holdsInexact((answer as { data?: unknown }).data)) throw new ApiError('FIGURE_TOO_LARGE')
-    return answer
-  }) as F
-}
-
-/** Apart, so that it keeps the types of `client.GET`. */
-const read = forTheseScreens(client.GET)
-
 /** Typed client for the server API; the types are generated from /api/openapi.json by `npm run generate:api`. */
 export const api = {
-  GET: exactly(read),
+  GET: forTheseScreens(client.GET),
   POST: forTheseScreens(client.POST),
   PUT: forTheseScreens(client.PUT),
   DELETE: forTheseScreens(client.DELETE),

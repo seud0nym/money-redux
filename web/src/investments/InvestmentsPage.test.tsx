@@ -6,7 +6,6 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { hasUnsaved } from '../app/unsaved'
-import { ApiError } from '../api/errors'
 import { createQueryClient } from '../api/queryClient'
 import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
@@ -246,6 +245,23 @@ describe('investments page', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
     await waitFor(() => expect(post).toHaveBeenCalled())
     expect(post.mock.calls[0][1]).toMatchObject({ body: { priceE10: '9007199254740995' } })
+  })
+
+  it('still offers the price of a holding whose value was not read exactly', async () => {
+    const over = { marketValueCents: Infinity, unrealisedGainCents: Infinity }
+    get.mockResolvedValue({
+      data: { accounts: [account({ holdings: [holding(over)], valueCents: Infinity }), valueOnly] },
+    })
+    post.mockResolvedValue({ data: { securityUid: 's-1' }, error: undefined })
+    renderPage()
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
+    expect(within(section).getAllByText('>$90,071,992,547,409.91').length).toBeGreaterThan(1)
+    await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('Price (USD)'), '8')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+    expect(post.mock.calls[0][1]).toMatchObject({ body: { priceE10: '80000000000' } })
   })
 
   it('says so and reads the page again when the currency changed since the form opened', async () => {
@@ -539,14 +555,6 @@ describe('investments page', () => {
     get.mockResolvedValue({ data: undefined, error: { code: 'INTERNAL_ERROR', params: {} } })
     renderPage()
     expect(await screen.findByText('The investments could not be loaded.')).toBeInTheDocument()
-  })
-
-  it('says when that is because an amount is too large to show exactly', async () => {
-    get.mockRejectedValue(new ApiError('FIGURE_TOO_LARGE'))
-    renderPage()
-    const text = /^An amount here is too large to be shown exactly/
-    // After the one retry of a failed read.
-    expect(await screen.findByText(text, {}, { timeout: 3000 })).toBeInTheDocument()
   })
 })
 

@@ -3,7 +3,6 @@ import { useDebouncedValue } from '@mantine/hooks'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
-import { readFailure } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { Start } from './place'
 import { usePages } from './useRegister'
@@ -140,7 +139,6 @@ export function usePagedList<Row extends { uid?: string; postedOn?: string }>(
       loadingMore:
         query.isFetchingPreviousPage || query.isFetchingNextPage || query.isPlaceholderData,
       failed: query.isError || failedPrevious || failedNext,
-      error: query.error,
       retry,
     },
   }
@@ -202,19 +200,19 @@ export function ListControls({ controls: c, search = false, filterRef }: ListCon
         {c.loadingMore && <Loader size="sm" aria-label={t('register.loadingMore')} />}
       </Group>
       {c.notFound && <Alert color="yellow">{t('register.txnNotFound')}</Alert>}
-      {c.failed && <Failed error={c.error} onRetry={c.retry} />}
+      {c.failed && <Failed onRetry={c.retry} />}
       {(c.pending || units.isPending) && <Loader aria-label={t('register.loading')} />}
       {units.isError && <Failed onRetry={() => void units.refetch()} />}
     </>
   )
 }
 
-function Failed({ error, onRetry }: { error?: unknown; onRetry: () => void }) {
+function Failed({ onRetry }: { onRetry: () => void }) {
   const { t } = useTranslation()
   return (
     <Alert color="red">
       <Group justify="space-between">
-        <Text size="sm">{readFailure(t, t('register.failed'), error)}</Text>
+        <Text size="sm">{t('register.failed')}</Text>
         <Button size="xs" variant="default" onClick={onRetry}>
           {t('register.retry')}
         </Button>

@@ -473,7 +473,7 @@
     "AMOUNT_INVALID": "{{field}} is not a valid amount.",
     "DATE_REQUIRED": "Enter a date.",
     "FIGURE_REQUIRED": "{{field}} is missing.",
-    "FIGURE_TOO_LARGE": "An amount here is too large to be shown exactly, so it is not shown.",
+    "FIGURE_TOO_LARGE": "An amount here is too large to be read exactly, so nothing was saved.",
     "FIGURE_NEGATIVE": "{{field}}: leave out the minus sign. The activity says which way it goes.",
     "COST_REQUIRED": "{{field}}: enter what the units cost, or 0 if they cost nothing.",
     "SECURITY_REQUIRED": "{{field}}: choose one from the list, or create it.",

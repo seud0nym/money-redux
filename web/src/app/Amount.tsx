@@ -1,9 +1,10 @@
 import { Text } from '@mantine/core'
 import type { MinorUnits } from '../lib/currency'
 import { formatMoney } from '../lib/money'
+import { UNKNOWN } from '../lib/scaled'
 
 /** Shown in place of an amount that could not be worked out. */
-export const UNKNOWN_AMOUNT = '\u2014'
+export const UNKNOWN_AMOUNT = UNKNOWN
 
 /**
  * An amount of money, or a dash when it is unknown (null). A negative one is red as well as signed,
@@ -21,7 +22,7 @@ export function Amount({
   locale?: string
 }) {
   if (cents === null) return <>{UNKNOWN_AMOUNT}</>
-  const negative = BigInt(cents) < 0n
+  const negative = cents < 0
   return (
     <Text span inherit c={negative ? 'red' : undefined} data-negative={negative || undefined}>
       {formatMoney(cents, currency, units(currency), locale)}

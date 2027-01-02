@@ -10,6 +10,7 @@ import * as echarts from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
 import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { UNKNOWN_AMOUNT } from '../app/Amount'
 import { CHART_COLORS } from '../lib/chartColors'
 import { dateFormatter } from '../lib/date'
 import { formatMoney } from '../lib/money'
@@ -79,11 +80,13 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
   const { names, totalName, lowName, digits, locale, dark } = input
   const days = forecast.days ?? []
   const baseCurrency = forecast.currency ?? ''
-  const moneyIn = (currency: string) => (cents: number) =>
+  const moneyIn = (currency: string) => (cents: bigint | number) =>
     formatMoney(cents, currency, digits(currency), locale)
   const money = moneyIn(baseCurrency)
   const date = dateFormatter(locale)
-  const lows = lowPoints(days)
+  // A balance that was not read exactly has no place on the chart: its line has a gap there.
+  const plotted = (cents: number) => (Number.isFinite(cents) ? cents : null)
+  const lows = lowPoints(days).filter((d) => Number.isFinite(d.balanceCents))
   const accounts = (forecast.accounts ?? []).map((a) => ({
     uid: a.accountUid ?? '',
     // The series name is a key no account name can equal; labels map it back for display.
@@ -134,7 +137,7 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
       counted.length > 1
         ? { color: chrome.total, opacity: chrome.fill, origin: 'auto' }
         : undefined,
-    data: days.map((d) => d.balanceCents),
+    data: days.map((d) => plotted(d.balanceCents)),
     markPoint,
   }
   // Accounts in the total start shown, so they take the first looks.
@@ -150,7 +153,7 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
       z: 3,
       itemStyle: { color },
       lineStyle: { width: 2, color, type: DASHES[Math.floor(i / LINE_COLORS) % DASHES.length] },
-      data: a.days.map((d) => d.balanceCents),
+      data: a.days.map((d) => plotted(d.balanceCents)),
       markPoint: a === only ? markPoint : undefined,
     }
   })
@@ -175,7 +178,7 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
           escapeHtml(date(String(params[0]?.axisValue ?? ''))),
           ...params.map(
             (p) =>
-              `${escapeHtml(labels.get(p.seriesName ?? '') ?? '')}: ${formatters.get(p.seriesName ?? '')?.(Number(p.value)) ?? ''}`,
+              `${escapeHtml(labels.get(p.seriesName ?? '') ?? '')}: ${typeof p.value === 'number' ? formatters.get(p.seriesName ?? '')?.(p.value) : UNKNOWN_AMOUNT}`,
           ),
         ].join('<br/>'),
     },
@@ -191,7 +194,7 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
       type: 'value',
       // Ticks stay whole cents: the money formatter takes integers only.
       minInterval: 1,
-      axisLabel: { color: chrome.text, formatter: (v: number) => money(v) },
+      axisLabel: { color: chrome.text, formatter: (v: number) => money(BigInt(v)) },
       splitLine: { lineStyle: { color: chrome.grid } },
     },
     series: only ? lines : [total, ...lines],

@@ -76,26 +76,42 @@ describe('numbers past 2^53 in an answer', () => {
     expect(formatScaled(read?.priceE10 ?? '', 10, 'en-US')).toBe('922,337,203.6854775807')
   })
 
-  it.each(['9007199254740993', '-9007199254740992'])(
-    'refuses an answer with an amount of %s, which it cannot read exactly',
-    async (cents) => {
-      const body = `{"accounts":[{"uid":"a-1","valueCents":${cents}}]}`
-      await expect(api.GET('/api/investments', answering(body))).rejects.toMatchObject({
-        code: 'FIGURE_TOO_LARGE',
-      })
+  it('marks only an amount it cannot read exactly, and keeps the rest of the answer', async () => {
+    const holding = '{"securityUid":"s-1","marketValueCents":9007199254740993,"priceE10":"5"}'
+    const body = `{"accounts":[{"uid":"a-1","valueCents":-9007199254740992,"holdings":[${holding}]}]}`
+    const { data } = await api.GET('/api/investments', answering(body))
+    expect(data).toEqual({
+      accounts: [
+        {
+          uid: 'a-1',
+          valueCents: -Infinity,
+          holdings: [{ securityUid: 's-1', marketValueCents: Infinity, priceE10: '5' }],
+        },
+      ],
+    })
+  })
+
+  it('marks an amount in the answer to a write too, which is done', async () => {
+    const tick = {
+      params: { path: { uid: 's-1' }, query: { version: 1 } },
+      body: { tick: [], untick: [] },
+    }
+    const body = '{"statement":{"uid":"s-1","differenceCents":9007199254740993,"version":2}}'
+    const { data } = await api.POST('/api/statements/{uid}/ticks', { ...tick, ...answering(body) })
+    expect(data?.statement).toEqual({ uid: 's-1', differenceCents: Infinity, version: 2 })
+  })
+
+  it.each([Infinity, -Infinity, NaN])(
+    'does not send back %s, which JSON has as null',
+    async (n) => {
+      const fetch = vi.fn()
+      const body = { name: 'Canary', splits: [{ amountCents: n }] } as never
+      await expect(
+        api.PUT('/api/settings', { baseUrl: 'http://canary.local', fetch, body }),
+      ).rejects.toMatchObject({ code: 'FIGURE_TOO_LARGE' })
+      expect(fetch).not.toHaveBeenCalled()
     },
   )
-
-  it('lets the answer to a write through, as the write is done', async () => {
-    const options = answering('{"txnUid":"v-1","amountCents":9007199254740992}')
-    const params = { path: { uid: 'a-1' } }
-    const { data } = await api.POST('/api/accounts/{uid}/valuations', {
-      ...options,
-      params,
-      body: {} as never,
-    })
-    expect(data?.txnUid).toBe('v-1')
-  })
 
   it('takes the largest amount that is exact, and numbers that are not whole', async () => {
     const body = '{"accounts":[{"uid":"a-1","valueCents":9007199254740991,"cashCents":0.5}]}'

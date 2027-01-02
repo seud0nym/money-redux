@@ -2,6 +2,7 @@ import { ApiError } from '../api/errors'
 import type { components } from '../api/schema'
 import { formatFigureInput, MAX_SCALED, parseAmount, parseScaled } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
+import { isExact } from '../lib/scaled'
 import { newUid } from '../lib/uid'
 import { activityOf } from './activities'
 import type { Figure } from './activities'
@@ -217,7 +218,9 @@ function workOut(d: InvestmentDraft, which: Worked, ctx: FigureContext): string 
   const paid = has.includes('commission') && d.commission.trim() ? read('commission', digits) : 0n
   if (paid === undefined) return undefined
   const sale = d.activity === 'sell'
-  const accrued = sale || d.activity === 'buy' ? BigInt(d.stored?.accruedInterestCents ?? 0) : 0n
+  const interest = sale || d.activity === 'buy' ? (d.stored?.accruedInterestCents ?? 0) : 0
+  if (!isExact(interest)) return undefined
+  const accrued = BigInt(interest)
   const extra = (sale ? -paid : paid) + accrued
 
   const quantity = which === 'quantity' ? undefined : read('quantity', QUANTITY_SCALE)
@@ -345,6 +348,9 @@ function figuresOf(d: InvestmentDraft, ctx: FigureContext): Read {
   const all = Object.keys(FIELDS) as Figure[]
   if (stored && d.activity === stored.activity && all.every((f) => d[f] === stored.text[f])) {
     const { quantityE8, priceE10, commissionCents, totalCents } = stored
+    // One too large to have been read exactly would be changed, as in `markedInput`.
+    const inexact = all.find((f) => !isExact(stored[FIELDS[f]] ?? 0))
+    if (inexact) throw new ApiError('AMOUNT_INVALID', { field: FIELDS[inexact] })
     return { quantityE8, priceE10, commissionCents, totalCents }
   }
   const digits = ctx.minorUnits(d.currency)

@@ -21,6 +21,18 @@ describe('formatScaled', () => {
   })
 })
 
+describe('a number past 2^53 - 1, which may have lost digits', () => {
+  it.each([Infinity, 2 ** 53])('is said to be more than the limit: %d', (n) => {
+    expect(formatScaled(n, 2, 'en-US')).toBe('>90,071,992,547,409.91')
+    expect(formatScaled(-n, 2, 'en-US')).toBe('<-90,071,992,547,409.91')
+  })
+
+  it('is exact up to the limit, and a dash when nothing is known', () => {
+    expect(formatScaled(Number.MAX_SAFE_INTEGER, 2, 'en-US')).toBe('90,071,992,547,409.91')
+    expect(formatScaled(NaN, 2, 'en-US')).toBe('\u2014')
+  })
+})
+
 describe('formatPercentE6', () => {
   it('shows at most one decimal, or exactly those asked for', () => {
     expect(formatPercentE6(185_012, 'en-US')).toBe('18.5%')

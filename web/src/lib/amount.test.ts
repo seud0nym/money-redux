@@ -97,6 +97,15 @@ describe('parseAmount: en-US', () => {
   })
 })
 
+describe('an amount to edit that was not read exactly', () => {
+  it.each([Infinity, -Infinity, NaN])('is text that cannot be saved unchanged: %d', (cents) => {
+    const text = formatAmountInput(cents, 2, 'en-US')
+    expect(text).not.toBe('')
+    expect(parseAmount(text, 2, 'en-US')).toBeNull()
+    expect(parseScaled(text, 2, 'en-US')).toBeNull()
+  })
+})
+
 describe('parseScaled', () => {
   it('reads a quantity or price past 2^53 exactly, up to 64 bits', () => {
     expect(parseScaled('900,719.9254740993', 10, 'en-US')).toBe(9007199254740993n)

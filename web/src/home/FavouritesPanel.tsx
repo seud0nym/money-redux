@@ -1,7 +1,6 @@
 import { Alert, Anchor, Group, Loader, Table, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { readFailure } from '../api/errors'
 import { shownCents } from '../accounts/accountValue'
 import { useAccounts } from '../accounts/useAccounts'
 import { useMinorUnits } from '../api/useCurrencies'
@@ -10,13 +9,12 @@ import { useFormatLocale } from '../settings/FormatSettings'
 
 function Favourites() {
   const { t } = useTranslation()
-  const { data, error, isPending, isError } = useAccounts()
+  const { data, isPending, isError } = useAccounts()
   const units = useMinorUnits()
   const locale = useFormatLocale()
 
   if (isPending || units.isPending) return <Loader aria-label={t('accounts.loading')} />
-  if (isError || units.isError)
-    return <Alert color="red">{readFailure(t, t('accounts.failed'), error)}</Alert>
+  if (isError || units.isError) return <Alert color="red">{t('accounts.failed')}</Alert>
 
   const favourites = (data.accounts ?? []).filter((a) => a.favourite && !a.closed)
   if (favourites.length === 0) return <Text c="dimmed">{t('home.favourites.empty')}</Text>

@@ -1,4 +1,5 @@
 import type { components } from '../api/schema'
+import { addCents } from '../lib/money'
 
 type Account = components['schemas']['AccountSummary']
 
@@ -40,20 +41,19 @@ export function repeatedCash(
   listed: Account[],
   all: Account[],
   cents: (cash: Account) => number,
-): Map<string, bigint> {
+): Map<string, bigint | number> {
   // An unknown value is not added up, so it counts no cash.
   const counting = new Set(
     listed.filter((a) => a.valueCents != null && !a.valueOnly).map((a) => a.uid),
   )
-  const out = new Map<string, bigint>()
+  const out = new Map<string, bigint | number>()
   for (const cash of all) {
     const times =
       (cash.linkedCashOf ?? []).filter((uid) => counting.has(uid)).length +
       (listed.includes(cash) ? 1 : 0)
-    if (times > 1) {
-      const currency = cash.currency ?? ''
-      const extra = BigInt(cents(cash)) * BigInt(times - 1)
-      out.set(currency, (out.get(currency) ?? 0n) + extra)
+    const currency = cash.currency ?? ''
+    for (let i = 1; i < times; i++) {
+      out.set(currency, addCents(out.get(currency) ?? 0n, cents(cash)))
     }
   }
   return out

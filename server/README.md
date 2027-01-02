@@ -949,7 +949,7 @@ database transaction. Every write to a started statement sends `?version=`. Each
 | `DELETE /api/statements/{uid}` | Discards an unfinished one, or undoes the account's latest finished one |
 | `POST .../ticks` | `{"tick": [...], "untick": [...]}`, transaction uids; answers with the figures and those transactions only |
 | `POST .../auto-balance` | Works out which transactions are on the statement and ticks them when there is one answer; never finishes it |
-| `POST .../adjustment` | `{"categoryUid": ...}`: makes the one adjustment the whole difference, or deletes it when none is needed |
+| `POST .../adjustment` | `{"categoryUid": ...}`: makes the one adjustment the whole difference, or deletes it when none is needed. `BAD_REQUEST` (`amountCents`) when that is past 2^53 - 1 |
 | `POST .../finish` | Makes the ticked transactions `reconciled`; refused unless the difference is zero |
 
 - Every amount has the ledger's sign, as in the register: what is owed on a card, and a fee, are negative. The web turns

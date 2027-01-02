@@ -74,13 +74,16 @@ function statement(over: Record<string, unknown> = {}) {
   }
 }
 
+/** An amount as the API client gives it: one past 2^53 - 1 is marked as not read exactly. */
+const read = (cents: number) => (Number.isSafeInteger(cents) ? cents : cents * Infinity)
+
 function figures(s: ReturnType<typeof statement>) {
   const sum = TXNS.filter((x) => ticked.has(x.uid)).reduce((n, x) => n + x.amountCents, 0)
   return {
     ...s,
     tickedCount: ticked.size,
     tickedCents: sum,
-    differenceCents: s.closingBalanceCents - s.openingBalanceCents - sum,
+    differenceCents: read(s.closingBalanceCents - s.openingBalanceCents - sum),
   }
 }
 
@@ -627,27 +630,61 @@ describe('ticking off', () => {
     expect(box('Canary Rent')).not.toBeChecked()
     expect(sent('GET', '/api/statements/{uid}').length).toBeGreaterThan(reads)
   })
+})
 
-  it('does not show an amount from the answer to a tick that was not read exactly', async () => {
+describe('a statement whose difference is past what is read exactly', () => {
+  const most = Number.MAX_SAFE_INTEGER
+
+  beforeEach(() => {
+    statements = [statement({ openingBalanceCents: -2000, closingBalanceCents: most })]
+  })
+
+  it('takes ticks, those waiting for an answer too, and can only not be finished', async () => {
+    let release = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    override = (c) => {
+      if (c.path !== '/api/statements/{uid}/ticks') return undefined
+      override = () => undefined
+      return held.then(() => answer(c))
+    }
     const user = userEvent.setup()
     show()
     await toTicks(user)
-    const reads = sent('GET', '/api/statements/{uid}').length
-    let arrive = () => {}
-    const held = new Promise<void>((resolve) => (arrive = resolve))
-    override = async (c) => {
-      if (c.path === '/api/statements/{uid}/ticks') {
-        return { data: { statement: { ...figures(statements[0]), differenceCents: 2 ** 53 } } }
-      }
-      // The read after the tick, held so that what shows before it is what the answer left.
-      if (c.method === 'GET' && c.path === '/api/statements/{uid}') await held
-      return undefined as never
-    }
+    expect(difference()).toHaveTextContent('>$90,071,992,547,409.91')
     await user.click(box('Canary Rent'))
-    await waitFor(() => expect(sent('GET', '/api/statements/{uid}').length).toBeGreaterThan(reads))
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(difference()).not.toHaveTextContent('90,071,992,547,409.92')
-    arrive()
+    await user.click(box('Canary Shop'))
+    release()
+    await waitFor(() => expect(sent('POST', '/api/statements/{uid}/ticks')).toHaveLength(2))
+    const [first, second] = sent('POST', '/api/statements/{uid}/ticks')
+    expect(second.init.body).toEqual({ tick: ['t-2'], untick: [] })
+    const version = (c: Call) => (c.init.params as { query: { version: number } }).query.version
+    expect(version(second)).toBe(version(first) + 1)
+    await waitFor(() => expect(box('Canary Shop')).toBeChecked())
+    expect(screen.getByRole('button', { name: 'Finish' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enter adjustment' })).toBeDisabled()
+  })
+
+  it('can have its details put right', async () => {
+    const user = userEvent.setup()
+    show()
+    await details()
+    await user.clear(field('Closing balance'))
+    await user.type(field('Closing balance'), '87.50')
+    await toTicks(user)
+    expect(difference()).toHaveTextContent('$107.50')
+    expect(screen.getByRole('button', { name: 'Enter adjustment' })).toBeEnabled()
+  })
+
+  it('can be discarded', async () => {
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Discard statement' }))
+    await details()
+    expect(field('Closing balance')).toHaveValue('')
+    expect(statements).toHaveLength(0)
   })
 })
 

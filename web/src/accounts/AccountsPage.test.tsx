@@ -298,6 +298,23 @@ describe('investment accounts', () => {
     expect(total).toHaveTextContent(ONE_UNKNOWN)
   })
 
+  it('lists an account whose value was not read exactly, and the others as they are', async () => {
+    show([invest('i-1', 'Canary Shares', Infinity), invest('i-2', 'Canary Small', 500), plain])
+    await loaded('Canary Shares')
+    const over = '>$90,071,992,547,409.91'
+    expect(cellsOf('Canary Shares')[1]).toBe(over)
+    expect(cellsOf('Canary Small')[1]).toBe('$5.00')
+    expect(figuresOf('Investing')).toEqual([over, over])
+    expect(figuresOf('Everyday')).toEqual(['$11.00', '$11.00'])
+  })
+
+  it('totals cash that values share as unknown when it was not read exactly', async () => {
+    const cash = { ...cashOf(['i-1', 'i-2']), balanceCents: Infinity }
+    show([invest('i-1', 'Canary Shares', Infinity), invest('i-2', 'Canary Funds', Infinity), cash])
+    await loaded('Canary Shares')
+    expect(figuresOf('Investing')[0]).toBe(DASH)
+  })
+
   it('says how many accounts are left out when more than one value is unknown', async () => {
     show([
       invest('i-1', 'Canary Shares', 500000),

@@ -109,9 +109,7 @@ function Reconcile({ uid }: { uid: string }) {
       {failed && (
         <Alert color="red">
           <Group justify="space-between">
-            <Text size="sm">
-              {statementError(t, list.error ?? account.error ?? accounts.error ?? statement.error)}
-            </Text>
+            <Text size="sm">{statementError(t, list.error ?? statement.error)}</Text>
             <Button size="xs" variant="default" onClick={() => void retry()}>
               {t('register.retry')}
             </Button>

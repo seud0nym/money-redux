@@ -15,7 +15,32 @@ export function formatScaled(
     minimumFractionDigits: minFraction,
     maximumFractionDigits: maxFraction,
   })
-  return format.format(decimalString(value, scale))
+  return formatInteger(format, value, scale)
+}
+
+/** Shown in place of a figure that could not be worked out. */
+export const UNKNOWN = '\u2014'
+
+/** Whether an integer is exactly what it was: a number past 2^53 - 1 may have lost digits. */
+export function isExact(value: bigint | number | string): boolean {
+  return typeof value !== 'number' || Number.isSafeInteger(value)
+}
+
+/**
+ * An integer scaled by 10^`scale`, formatted exactly by `format`. A number past what is exact, such as an amount
+ * the API client marked, is only said to be more than the limit, or less for a negative one.
+ */
+export function formatInteger(
+  format: { format: (value: `${number}`) => string },
+  value: bigint | number | string,
+  scale: number,
+): string {
+  if (Number.isNaN(value)) return UNKNOWN
+  if (typeof value !== 'number' || Math.abs(value) <= Number.MAX_SAFE_INTEGER) {
+    return format.format(decimalString(value, scale))
+  }
+  const limit = value > 0 ? Number.MAX_SAFE_INTEGER : -Number.MAX_SAFE_INTEGER
+  return `${value > 0 ? '>' : '<'}${format.format(decimalString(limit, scale))}`
 }
 
 /** An integer scaled by 10^`scale` as an exact decimal string, which `Intl.NumberFormat` takes as is. */
@@ -34,9 +59,10 @@ export function formatPercentE6(
   locale?: string,
   digits?: number,
 ): string {
-  return new Intl.NumberFormat(locale, {
+  const format = new Intl.NumberFormat(locale, {
     style: 'percent',
     minimumFractionDigits: digits ?? 0,
     maximumFractionDigits: digits ?? 1,
-  }).format(decimalString(ratioE6, 6))
+  })
+  return formatInteger(format, ratioE6, 6)
 }

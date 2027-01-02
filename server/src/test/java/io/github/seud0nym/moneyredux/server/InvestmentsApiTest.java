@@ -2065,6 +2065,17 @@ class InvestmentsApiTest {
     post(valuations(v), valuationBody("2024-01-02", 0), 201);
   }
 
+  @Test
+  void aValuationWhoseAdjustmentWouldBeTheSmallestLongIsRefused() throws Exception {
+    String v = valueOnly("CANARY_SHARES", "asset");
+    txn(v, "2024-01-01", "valuation", Long.MAX_VALUE, 0);
+
+    // -1 - Long.MAX_VALUE is Long.MIN_VALUE, whose absolute value is negative.
+    assertBadRequest(
+        post(valuations(v), valuationBody("2024-01-02", -1), 400), "valueCents", "smallest");
+    assertEquals(1, count("select count(*) from txn"));
+  }
+
   // ---- 10. account list (issue 454) ------------------------------------------------------------
 
   /** GET /api/accounts. */

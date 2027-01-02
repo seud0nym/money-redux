@@ -122,9 +122,12 @@ function Allocation({ data, units }: { data: Portfolio; units: MinorUnits }) {
         <Text c="dimmed">{t('home.allocation.empty')}</Text>
       ) : (
         <>
-          <Suspense fallback={<Loader aria-label={t('home.investments.loading')} />}>
-            <AllocationChart slices={slices} money={money} />
-          </Suspense>
+          {/* A slice that was not read exactly has no size: the list below still names it. */}
+          {slices.every((s) => Number.isFinite(s.cents)) && (
+            <Suspense fallback={<Loader aria-label={t('home.investments.loading')} />}>
+              <AllocationChart slices={slices} money={money} />
+            </Suspense>
+          )}
           <Stack component="ul" gap="xs" style={plain} aria-label={t('home.allocation.legend')}>
             {shown.map((h, i) => (
               <li key={h.key}>

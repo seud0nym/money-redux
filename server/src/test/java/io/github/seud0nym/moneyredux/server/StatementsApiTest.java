@@ -803,6 +803,22 @@ class StatementsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aStatementWhoseDifferenceIsPastTheLimitCannotBeAdjustedButCanBeChangedAndDiscarded()
+      throws Exception {
+    long most = (1L << 53) - 1;
+    JsonNode d = start(-2, most);
+    assertEquals(most + 2, difference(d));
+
+    JsonNode e = adjust(d, cat, 400);
+    assertEquals("BAD_REQUEST", e.get("code").asText());
+    assertEquals("amountCents", e.get("params").get("field").asText());
+    assertEquals(0, count("txn"));
+
+    remove(detail(d), 204);
+    assertEquals(0, count("statement"));
+  }
+
+  @Test
   void enteringAgainChangesTheOneAdjustmentAndDeletesItWhenNotNeeded() throws Exception {
     String part = uncleared(300);
     String rest = uncleared(700);

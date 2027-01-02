@@ -1,9 +1,9 @@
 import { ActionIcon, Alert, Box, Group, Loader, Stack, Text, Title } from '@mantine/core'
 import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { isNoBaseCurrency, readFailure } from '../api/errors'
+import { isNoBaseCurrency } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
-import { Amount } from '../app/Amount'
+import { Amount, UNKNOWN_AMOUNT } from '../app/Amount'
 import type { MinorUnits } from '../lib/currency'
 import { dateFormatter } from '../lib/date'
 import { formatMoney } from '../lib/money'
@@ -32,10 +32,12 @@ function Line({
   children?: ReactNode
 }) {
   // A ratio for display only; no amount is worked out from it.
-  const share = new Intl.NumberFormat(formats.locale, {
-    style: 'percent',
-    maximumFractionDigits: 1,
-  }).format(cents / totalCents)
+  const share = Number.isFinite(totalCents)
+    ? new Intl.NumberFormat(formats.locale, {
+        style: 'percent',
+        maximumFractionDigits: 1,
+      }).format(cents / totalCents)
+    : UNKNOWN_AMOUNT
   return (
     <Group justify="space-between" wrap="nowrap" align="flex-start" gap="sm">
       <Group gap="xs" wrap="nowrap" miw={0}>
@@ -56,13 +58,15 @@ function Line({
 
 /** Decoration only: the line above it says the same in words. */
 function Bar({ cents, largestCents }: { cents: number; largestCents: number }) {
+  // The largest itself may not have been read exactly, and has no ratio then.
+  const ratio = cents === largestCents ? 1 : cents / largestCents
   return (
     <Box
       aria-hidden="true"
       data-testid="bar"
       h={8}
       bg="blue"
-      style={{ width: `${(cents / largestCents) * 100}%`, borderRadius: 4 }}
+      style={{ width: `${ratio * 100}%`, borderRadius: 4 }}
     />
   )
 }
@@ -175,7 +179,7 @@ export function SpendingPanel() {
     return <Text c="dimmed">{t('errors.NO_BASE_CURRENCY')}</Text>
   }
   if (spending.isError || units.isError) {
-    return <Alert color="red">{readFailure(t, t('home.spending.failed'), spending.error)}</Alert>
+    return <Alert color="red">{t('home.spending.failed')}</Alert>
   }
 
   const { data } = spending

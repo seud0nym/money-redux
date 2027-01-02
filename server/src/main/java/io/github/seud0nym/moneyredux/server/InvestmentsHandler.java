@@ -670,7 +670,7 @@ final class InvestmentsHandler {
         running = Math.addExact(running, later);
       }
       // The adjustment is an amount like any other, which the API takes only up to this.
-      if (Math.abs(amount) <= RequestBody.MAX_INTEGER) {
+      if (RequestBody.withinLimit(amount)) {
         return amount;
       }
     } catch (ArithmeticException _) {

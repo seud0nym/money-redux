@@ -2,7 +2,6 @@ import { Alert, Anchor, Loader, Table, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { readFailure } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount, UNKNOWN_AMOUNT } from '../app/Amount'
 import { ExplainedHeading } from '../app/ExplainedHeading'
@@ -18,12 +17,12 @@ import { useInvestments } from './useInvestments'
 export function HoldingsView({ uid }: { uid: string }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
-  const { data, error, isPending, isError } = useInvestments()
+  const { data, isPending, isError } = useInvestments()
   const units = useMinorUnits()
   if (isPending || units.isPending) return <Loader aria-label={t('investments.loading')} />
   const account = data?.find((a) => a.uid === uid)
   if (isError || units.isError || !account) {
-    return <Alert color="red">{readFailure(t, t('investments.failed'), error)}</Alert>
+    return <Alert color="red">{t('investments.failed')}</Alert>
   }
 
   const money = (cents: number | null | undefined, currency = account.currency) => (

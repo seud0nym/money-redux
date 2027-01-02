@@ -3,7 +3,6 @@ import { useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { readFailure } from '../api/errors'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { FROM_PARAM } from '../bills/place'
 import { useMinorUnits } from '../api/useCurrencies'
@@ -219,9 +218,7 @@ export function useEntryPanel(
       {accounts.isError && !accountsLoaded && (
         <Alert color="red">
           <Group justify="space-between">
-            <Text size="sm">
-              {readFailure(t, t('register.entry.accountsFailed'), accounts.error)}
-            </Text>
+            <Text size="sm">{t('register.entry.accountsFailed')}</Text>
             <Button size="xs" variant="default" onClick={() => void accounts.refetch()}>
               {t('register.retry')}
             </Button>

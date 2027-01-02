@@ -17,7 +17,7 @@ import { IconCoin } from '@tabler/icons-react'
 import { useState, type ReactElement, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { errorText, readFailure } from '../api/errors'
+import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseScaled } from '../lib/amount'
 import { Amount, UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
@@ -28,6 +28,7 @@ import { useCollapsed } from '../app/useCollapsed'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
 import { useFormatLocale } from '../settings/FormatSettings'
+import { addCents } from '../lib/money'
 import { formatScaled } from '../lib/scaled'
 import { CostMethodBadge } from './CostMethodBadge'
 import { SecuritiesSection } from './SecuritiesSection'
@@ -51,13 +52,13 @@ function money(
 function totalsBy<T extends { currency: string }>(
   items: T[],
   pick: (item: T) => number | null | undefined,
-): [string, bigint | null][] {
-  const sums = new Map<string, bigint | null>()
+): [string, bigint | number | null][] {
+  const sums = new Map<string, bigint | number | null>()
   for (const a of items) {
     const v = pick(a)
     const prev = sums.get(a.currency)
     if (prev === null || v == null) sums.set(a.currency, null)
-    else sums.set(a.currency, (prev ?? 0n) + BigInt(v))
+    else sums.set(a.currency, addCents(prev ?? 0n, v))
   }
   return [...sums.entries()]
 }
@@ -516,15 +517,14 @@ function GrandTotals({
 
 export function InvestmentsPage() {
   const { t } = useTranslation()
-  const { data, error, isPending, isError } = useInvestments()
+  const { data, isPending, isError } = useInvestments()
   const units = useMinorUnits()
   const [showClosed, setShowClosed] = useState(false)
   const locale = useFormatLocale()
   const collapse = useCollapsed('money-redux.investments.collapsed')
 
   if (isPending || units.isPending) return <Loader aria-label={t('investments.loading')} />
-  if (isError || units.isError)
-    return <Alert color="red">{readFailure(t, t('investments.failed'), error)}</Alert>
+  if (isError || units.isError) return <Alert color="red">{t('investments.failed')}</Alert>
 
   const shown = data.filter((a) => showClosed || !a.closed)
   return (

@@ -529,6 +529,10 @@ public final class StatementStore {
     Long id = s.getAdjustmentTxnId();
     long needed =
         difference(s, sum(ticked(s).stream().filter(t -> !Objects.equals(t.id(), id)).toList()));
+    // The adjustment is an amount like any other, which the API takes only up to a limit.
+    if (!RequestBody.withinLimit(needed)) {
+      throw RequestBody.badRequest("amountCents");
+    }
     put(
         s,
         a,

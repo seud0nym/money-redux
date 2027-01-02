@@ -113,6 +113,11 @@ final class RequestBody {
     return v;
   }
 
+  /** Whether the API takes {@code value}: at most {@link #MAX_INTEGER} either sign. */
+  static boolean withinLimit(long value) {
+    return value >= -MAX_INTEGER && value <= MAX_INTEGER;
+  }
+
   /** A required JSON integer, at most {@link #MAX_INTEGER} either sign. */
   long requiredLong(String field) {
     Object v = map.get(field);
@@ -239,7 +244,7 @@ final class RequestBody {
     if (v instanceof Integer i) {
       return i;
     }
-    if (v instanceof Long l && l >= -MAX_INTEGER && l <= MAX_INTEGER) {
+    if (v instanceof Long l && withinLimit(l)) {
       return l;
     }
     throw badRequest(at);
