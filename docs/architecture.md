@@ -117,7 +117,7 @@ Decided in issue #81, for v0.1, which had no sign-in. The rules stay now that th
 
 ## TLS in the app
 
-Decided in issue #279 (confirmed 2027-01-02). Not built yet: the settings and the listener (#764), the connection's
+Proposed in issue #279, **not confirmed yet**. Not built either: the settings and the listener (#764), the connection's
 scheme in the rules above (#765), certificate reload (#766), and the end of `allow-plain-secrets` (#767). Until each is
 built, the rules above stand as they are.
 
@@ -131,7 +131,7 @@ that link. The rule also makes a proxy necessary for any household that signs in
 | B. Optional TLS in the app, from certificate and key files | No proxy needed; a proxy on another machine can reach the app over TLS, and with TLS on nothing reaches it any other way; the web server the app uses (Jetty) has it, so no new dependency | Settings, file checks and certificate reload to build and keep; the operator still needs a certificate that the household's browsers trust; `allow-plain-secrets` still turns the rule off |
 | **C. B, and TLS required for secrets when no trusted proxy is configured** | As B, and no setting turns the rule off | As B, without the last point; trying the container on one PC needs a certificate or a proxy too, as its requests do not come from loopback |
 
-**Decision: C.**
+**Proposed: C.**
 
 - **Every route that carries a secret needs one of three things:** a loopback client, a connection over the app's own
   TLS, or a trusted proxy that reports `https`. `allow-plain-secrets` is removed. A server that still has it turned on

@@ -2085,8 +2085,8 @@ How it is used:
   - **The hop from the proxy to the app.** The app serves plain HTTP and cannot see whether that hop is protected.
     The docs for `trusted-proxies` therefore say to list only a proxy on the same host (loopback, or a container
     network on that host). A proxy on another machine must reach the app over a protected link (a VPN or TLS between
-    them), which is the operator's to provide. TLS in the app itself will let such a proxy connect over
-    TLS, and `allow-plain-secrets` will go: decided in issue #279, not built yet (TLS in the app in
+    them), which is the operator's to provide. TLS in the app itself would let such a proxy connect over
+    TLS: proposed in issue #279, not confirmed yet (TLS in the app in
     `docs/architecture.md`).
 - **Machine key file (optional, for unattended restarts).** `book-key-file` names a file that holds a *machine
   key*: 32 random bytes in base32, with its own `machine` wrap in the key file. It is never anyone's password. The
