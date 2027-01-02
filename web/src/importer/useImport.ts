@@ -109,7 +109,6 @@ const READ_ALL = ['transaction', 'account', 'payee', 'category']
  */
 const NOT_ROWS = new Set([
   'about',
-  'account-numbers',
   'book-state',
   'books',
   'currencies',
