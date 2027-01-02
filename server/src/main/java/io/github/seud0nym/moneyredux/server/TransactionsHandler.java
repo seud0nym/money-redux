@@ -9,6 +9,7 @@ import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The write side of the register: {@code POST /api/accounts/{uid}/transactions} and {@code GET},
@@ -77,9 +78,19 @@ final class TransactionsHandler {
     TxnInput in = TxnInputParser.parse(ctx, true);
     boolean copy = copy(ctx);
     String accountUid = ctx.pathParam("uid");
+    AtomicBoolean wrote = new AtomicBoolean();
     TxnDetail out =
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> new TxnStore(tx.dsl()).create(accountUid, in, copy));
+            .transactionResult(
+                tx -> {
+                  TxnStore store = new TxnStore(tx.dsl());
+                  TxnDetail t = store.create(accountUid, in, copy);
+                  wrote.set(!store.wroteNothing());
+                  return t;
+                });
+    if (wrote.get()) {
+      changed(ctx, out.uid(), ChangeMessage.CREATED);
+    }
     ctx.status(201).json(out);
   }
 
@@ -149,6 +160,7 @@ final class TransactionsHandler {
     Long confirmed = confirmReconciled(ctx);
     String uid = ctx.pathParam("uid");
     Set<String> unfinished = new LinkedHashSet<>();
+    AtomicBoolean wrote = new AtomicBoolean();
     TxnDetail out =
         ServerApp.dsl(ctx)
             .transactionResult(
@@ -156,8 +168,12 @@ final class TransactionsHandler {
                   TxnStore store = new TxnStore(tx.dsl());
                   TxnDetail t = store.update(uid, version, in, confirmed);
                   unfinished.addAll(store.madeUnfinished());
+                  wrote.set(!store.wroteNothing());
                   return t;
                 });
+    if (wrote.get()) {
+      changed(ctx, uid, ChangeMessage.UPDATED);
+    }
     madeUnfinished(ctx, unfinished);
     ctx.json(out);
   }
@@ -204,6 +220,7 @@ final class TransactionsHandler {
               store.delete(uid, version, confirmed);
               unfinished.addAll(store.madeUnfinished());
             });
+    changed(ctx, uid, ChangeMessage.DELETED);
     madeUnfinished(ctx, unfinished);
     ctx.status(204);
   }
@@ -255,6 +272,7 @@ final class TransactionsHandler {
     Long confirmed = confirmReconciled(ctx);
     String uid = ctx.pathParam("uid");
     Set<String> unfinished = new LinkedHashSet<>();
+    AtomicBoolean wrote = new AtomicBoolean();
     TxnDetail out =
         ServerApp.dsl(ctx)
             .transactionResult(
@@ -262,10 +280,19 @@ final class TransactionsHandler {
                   TxnStore store = new TxnStore(tx.dsl());
                   TxnDetail t = store.move(uid, version, accountUid, confirmed);
                   unfinished.addAll(store.madeUnfinished());
+                  wrote.set(!store.wroteNothing());
                   return t;
                 });
+    if (wrote.get()) {
+      changed(ctx, uid, ChangeMessage.UPDATED);
+    }
     madeUnfinished(ctx, unfinished);
     ctx.json(out);
+  }
+
+  /** Tells the windows of a committed write of a transaction. */
+  static void changed(Context ctx, String uid, String action) {
+    ServerApp.changed(ctx, ChangeMessage.TRANSACTION, uid, action);
   }
 
   /** Tells the windows of the statements a committed write made unfinished. */

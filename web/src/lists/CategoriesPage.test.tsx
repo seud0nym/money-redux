@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { vi } from 'vitest'
@@ -64,8 +64,10 @@ const listQueries = () =>
     .filter((c) => c[0] === '/api/categories')
     .map((c) => (c[1] as Options).params!.query!)
 
+let client: ReturnType<typeof createQueryClient>
+
 function renderPage() {
-  const client = createQueryClient()
+  client = createQueryClient()
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider>
@@ -186,6 +188,17 @@ describe('categories page', () => {
     expect(put.mock.calls[0][1].body).toEqual({ name: 'Canary Trips', hidden: true })
   })
 
+  it('keeps what is typed when the category cannot be read again', async () => {
+    renderPage()
+    const dialog = await openEditor()
+    await userEvent.type(within(dialog).getByLabelText('Name'), ' edited')
+    get.mockResolvedValue({ data: undefined, error: {} })
+    // As after a change made in another window.
+    await act(() => client.invalidateQueries())
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Canary Travel edited')
+  })
+
   it('says when the name is already used', async () => {
     put.mockResolvedValue({
       data: undefined,
@@ -280,6 +293,16 @@ describe('categories page', () => {
     renderPage()
     const { values } = await openMove(name)
     expect([...values].sort()).toEqual([...expected].sort())
+  })
+
+  it('does not move while the categories cannot be read again', async () => {
+    renderPage()
+    const { dialog, under } = await openMove('Canary Travel')
+    await userEvent.selectOptions(under, 'c-2')
+    get.mockResolvedValue({ data: undefined, error: {} })
+    await act(() => client.invalidateQueries())
+    expect(await within(dialog).findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Move' })).toBeDisabled()
   })
 
   it('moves under another category with the version read', async () => {

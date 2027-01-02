@@ -1,6 +1,7 @@
-import { Alert, Button, Loader, Modal, NativeSelect, Stack } from '@mantine/core'
+import { Button, Loader, Modal, NativeSelect, Stack } from '@mantine/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ReadFailed } from '../app/ReadFailed'
 import { ApiError } from '../api/errors'
 import { isWithin } from './categoryTree'
 import { listError } from './listError'
@@ -16,10 +17,13 @@ import {
 function Steps({
   from,
   categories,
+  unread,
   onClose,
 }: {
   from: CategoryDetail
   categories: CategoryItem[]
+  /** The categories could not be read again: what is chosen may not be where it says. */
+  unread: boolean
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -50,6 +54,7 @@ function Steps({
             : undefined
         }
         pending={merge.isPending}
+        disabled={unread}
         onCancel={onClose}
         onConfirm={() =>
           merge.mutate({ uid: from.uid ?? '', version, intoUid }, { onSuccess: onClose })
@@ -68,7 +73,7 @@ function Steps({
           ...targets.map((c) => ({ value: c.uid ?? '', label: join(c.path) })),
         ]}
       />
-      <Button disabled={!into} onClick={() => setConfirming(true)}>
+      <Button disabled={!into || unread} onClick={() => setConfirming(true)}>
         {t('lists.merge.continue')}
       </Button>
     </Stack>
@@ -82,14 +87,25 @@ export function CategoryMerge({ uid, onClose }: { uid: string; onClose: () => vo
   const failed = from.error ?? categories.error
   return (
     <Modal opened onClose={onClose} title={t('lists.merge.categoryTitle')}>
-      {failed ? (
-        <Alert color="red" role="alert">
-          {listError(t, failed)}
-        </Alert>
-      ) : from.data && categories.data ? (
-        <Steps from={from.data} categories={categories.data} onClose={onClose} />
+      {/* A later read that fails is said beside the form, which keeps what was typed. */}
+      {failed && (
+        <ReadFailed
+          message={listError(t, failed)}
+          onRetry={() => {
+            void from.refetch()
+            void categories.refetch()
+          }}
+        />
+      )}
+      {from.data && categories.data ? (
+        <Steps
+          from={from.data}
+          categories={categories.data}
+          unread={failed !== null}
+          onClose={onClose}
+        />
       ) : (
-        <Loader aria-label={t('lists.loading')} />
+        !failed && <Loader aria-label={t('lists.loading')} />
       )}
     </Modal>
   )

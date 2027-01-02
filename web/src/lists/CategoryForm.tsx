@@ -55,14 +55,16 @@ export function CategoryForm({ uid, onClose }: { uid: string; onClose: () => voi
   const category = useCategory(uid)
   return (
     <Modal opened onClose={onClose} title={t('lists.categories.editTitle')}>
-      {category.isError ? (
-        <Alert color="red" role="alert">
+      {/* A later read that fails is said beside the form, which keeps what was typed. */}
+      {category.isError && (
+        <Alert color="red" role="alert" mb="sm">
           {listError(t, category.error)}
         </Alert>
-      ) : category.data ? (
+      )}
+      {category.data ? (
         <Form category={category.data} onClose={onClose} />
       ) : (
-        <Loader aria-label={t('lists.loading')} />
+        !category.isError && <Loader aria-label={t('lists.loading')} />
       )}
     </Modal>
   )

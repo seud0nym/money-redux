@@ -48,6 +48,8 @@ final class InvestmentTxnStore {
   private final TxnStore txns;
   private final LotStore lots;
 
+  private boolean wroteNothing;
+
   InvestmentTxnStore(DSLContext dsl) {
     this.dsl = dsl;
     this.txns = new TxnStore(dsl);
@@ -167,6 +169,7 @@ final class InvestmentTxnStore {
         if (!same(existing, account, in, c, cashAccount, state)) {
           throw TxnStore.conflict(ErrorCode.UID_IN_USE);
         }
+        wroteNothing = true;
         return detail(existing.getId());
       }
       if (dsl.fetchExists(
@@ -357,6 +360,7 @@ final class InvestmentTxnStore {
     }
     InvestmentTxnDetail after = detail(t.getId());
     if (after.equals(before)) {
+      wroteNothing = true;
       return after;
     }
     Cash now = cashOf(t);
@@ -394,6 +398,11 @@ final class InvestmentTxnStore {
     }
     // One statement: the key from the cash to the activity is checked at its end.
     dsl.deleteFrom(TXN).where(TXN.ID.in(all.stream().map(TxnRecord::getId).toList())).execute();
+  }
+
+  /** As {@link TxnStore#wroteNothing}. */
+  boolean wroteNothing() {
+    return wroteNothing;
   }
 
   /** As {@link TxnStore#madeUnfinished}. */

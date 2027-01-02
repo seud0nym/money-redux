@@ -10,6 +10,7 @@ import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Entering investment transactions: {@code POST /api/accounts/{uid}/investment-transactions}, and
@@ -86,10 +87,20 @@ final class InvestmentTxnHandler {
   static void create(Context ctx) {
     InvestmentTxnInput in = parse(ctx, true);
     String accountUid = ctx.pathParam("uid");
-    ctx.status(201)
-        .json(
-            ServerApp.dsl(ctx)
-                .transactionResult(tx -> new InvestmentTxnStore(tx.dsl()).create(accountUid, in)));
+    AtomicBoolean wrote = new AtomicBoolean();
+    InvestmentTxnDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  InvestmentTxnStore store = new InvestmentTxnStore(tx.dsl());
+                  InvestmentTxnDetail t = store.create(accountUid, in);
+                  wrote.set(!store.wroteNothing());
+                  return t;
+                });
+    if (wrote.get()) {
+      TransactionsHandler.changed(ctx, out.uid(), ChangeMessage.CREATED);
+    }
+    ctx.status(201).json(out);
   }
 
   @OpenApi(
@@ -161,6 +172,7 @@ final class InvestmentTxnHandler {
     Long confirmed = TransactionsHandler.confirmReconciled(ctx);
     String uid = ctx.pathParam("uid");
     Set<String> unfinished = new LinkedHashSet<>();
+    AtomicBoolean wrote = new AtomicBoolean();
     InvestmentTxnDetail out =
         ServerApp.dsl(ctx)
             .transactionResult(
@@ -168,8 +180,12 @@ final class InvestmentTxnHandler {
                   InvestmentTxnStore store = new InvestmentTxnStore(tx.dsl());
                   InvestmentTxnDetail t = store.update(uid, version, in, confirmed);
                   unfinished.addAll(store.madeUnfinished());
+                  wrote.set(!store.wroteNothing());
                   return t;
                 });
+    if (wrote.get()) {
+      TransactionsHandler.changed(ctx, uid, ChangeMessage.UPDATED);
+    }
     TransactionsHandler.madeUnfinished(ctx, unfinished);
     ctx.json(out);
   }
@@ -218,6 +234,7 @@ final class InvestmentTxnHandler {
               store.delete(uid, version, confirmed);
               unfinished.addAll(store.madeUnfinished());
             });
+    TransactionsHandler.changed(ctx, uid, ChangeMessage.DELETED);
     TransactionsHandler.madeUnfinished(ctx, unfinished);
     ctx.status(204);
   }

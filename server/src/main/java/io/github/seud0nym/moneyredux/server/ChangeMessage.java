@@ -5,10 +5,13 @@ package io.github.seud0nym.moneyredux.server;
  * read it again: {@code {"type":"change","entity":"schedule","uid":"...","action":"updated"}}. It
  * names the row only, never its content.
  *
- * @param entity what changed: {@code schedule}, {@code account}, {@code security}, {@code payee},
- *     {@code category}, {@code statement} or {@code book} (its name). A change to a statement can
- *     also change the cleared state of its account's transactions, and add or delete those it
- *     enters itself. A merge deletes one payee or category and updates the other
+ * @param entity what changed: {@code schedule}, {@code account}, {@code transaction}, {@code
+ *     security}, {@code payee}, {@code category}, {@code statement} or {@code book} (its name). A
+ *     transaction is of any sort, an investment transaction or a valuation among them; one message
+ *     stands for the write, whatever other rows it took along (the other side of a transfer, the
+ *     cash of an investment). A change to a statement can also change the cleared state of its
+ *     account's transactions, and add or delete those it enters itself. A merge deletes one payee
+ *     or category and updates the other
  * @param action {@code created}, {@code updated} or {@code deleted}
  */
 public record ChangeMessage(String type, String entity, String uid, String action) {
@@ -18,6 +21,7 @@ public record ChangeMessage(String type, String entity, String uid, String actio
 
   static final String SCHEDULE = "schedule";
   static final String ACCOUNT = "account";
+  static final String TRANSACTION = "transaction";
   static final String SECURITY = "security";
   static final String PAYEE = "payee";
   static final String CATEGORY = "category";

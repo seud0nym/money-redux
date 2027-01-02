@@ -7,6 +7,7 @@ export function MergeConfirm({
   into,
   error,
   pending,
+  disabled,
   onConfirm,
   onCancel,
 }: {
@@ -14,6 +15,8 @@ export function MergeConfirm({
   into: string
   error?: string
   pending: boolean
+  /** What was chosen could not be read again, so it is not merged meanwhile. */
+  disabled: boolean
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -31,7 +34,7 @@ export function MergeConfirm({
         <Button variant="default" onClick={onCancel}>
           {t('lists.cancel')}
         </Button>
-        <Button color="red" loading={pending} onClick={onConfirm}>
+        <Button color="red" loading={pending} disabled={disabled} onClick={onConfirm}>
           {t('lists.merge.submit')}
         </Button>
       </Group>

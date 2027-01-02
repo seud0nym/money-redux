@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { vi } from 'vitest'
@@ -78,8 +78,10 @@ function serve(payees: (query: Record<string, unknown>) => unknown[]) {
 const listQueries = () =>
   get.mock.calls.filter((c) => c[0] === '/api/payees').map((c) => (c[1] as Options).params!.query!)
 
+let client: ReturnType<typeof createQueryClient>
+
 function renderPage() {
-  const client = createQueryClient()
+  client = createQueryClient()
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider>
@@ -112,6 +114,17 @@ describe('payees page', () => {
     serve((q) => (q.includeHidden ? [...PAYEES, HIDDEN] : PAYEES))
     put.mockResolvedValue({ data: detail('p-1'), error: undefined })
     post.mockResolvedValue({ data: detail('p-2'), error: undefined })
+  })
+
+  it('keeps what is typed when the payee cannot be read again', async () => {
+    renderPage()
+    const dialog = await openEditor()
+    await userEvent.type(within(dialog).getByLabelText('Name'), ' edited')
+    get.mockResolvedValue({ data: undefined, error: {} })
+    // As after a change made in another window.
+    await act(() => client.invalidateQueries())
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Canary Alpha edited')
   })
 
   it('lists visible payees, a page of 200 at a time', async () => {
@@ -277,6 +290,15 @@ describe('payees page', () => {
       params: { path: { uid: 'p-1' }, query: { version: 7 } },
       body: { intoUid: 'p-2' },
     })
+  })
+
+  it('offers the read again on the confirmation when the payees cannot be read', async () => {
+    renderPage()
+    await chooseMerge()
+    get.mockResolvedValue({ data: undefined, error: {} })
+    await act(() => client.invalidateQueries({ queryKey: ['payees', 'targets'] }))
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeDisabled()
   })
 
   it('does not merge when the confirmation is cancelled', async () => {

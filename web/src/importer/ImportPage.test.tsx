@@ -80,6 +80,22 @@ describe('ImportPage', () => {
     expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
   })
 
+  it('keeps the file chosen but sends no import while the import cannot be read again', async () => {
+    info(idle)
+    const client = createQueryClient()
+    renderPage(false, client)
+    await screen.findByText('Money file')
+    await userEvent.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'], 'canary.mny', { type: 'application/octet-stream' }),
+    )
+    expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled()
+    get.mockResolvedValue({ data: undefined, error: {} })
+    await act(() => client.invalidateQueries())
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
+  })
+
   it('asks the browser not to offer to save the password', async () => {
     info(idle)
     renderPage()

@@ -180,14 +180,16 @@ export function PayeeForm({ uid, onClose }: { uid: string; onClose: () => void }
   const failed = payee.error ?? categories.error
   return (
     <Modal opened onClose={onClose} title={t('lists.payees.editTitle')} size="lg">
-      {failed ? (
-        <Alert color="red" role="alert">
+      {/* A later read that fails is said beside the form, which keeps what was typed. */}
+      {failed && (
+        <Alert color="red" role="alert" mb="sm">
           {listError(t, failed)}
         </Alert>
-      ) : payee.data && categories.data ? (
+      )}
+      {payee.data && categories.data ? (
         <Form payee={payee.data} categories={categories.data} onClose={onClose} />
       ) : (
-        <Loader aria-label={t('lists.loading')} />
+        !failed && <Loader aria-label={t('lists.loading')} />
       )}
     </Modal>
   )

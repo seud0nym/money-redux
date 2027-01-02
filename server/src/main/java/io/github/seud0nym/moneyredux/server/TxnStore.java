@@ -92,6 +92,7 @@ public final class TxnStore {
   private final ClassificationStore classifications;
   private final Map<String, Acct> accountsByUid = new HashMap<>();
   private final Set<String> madeUnfinished = new LinkedHashSet<>();
+  private boolean wroteNothing;
 
   TxnStore(DSLContext dsl) {
     this.dsl = dsl;
@@ -366,7 +367,9 @@ public final class TxnStore {
     if (in.uid() != null) {
       TxnRecord existing = dsl.fetchOne(TXN, TXN.UID.eq(in.uid()));
       if (existing != null) {
-        return replay(existing, account, in);
+        TxnDetail made = replay(existing, account, in);
+        wroteNothing = true;
+        return made;
       }
     }
     if (copy) {
@@ -640,6 +643,7 @@ public final class TxnStore {
     }
     TxnDetail after = detail(t.getId());
     if (after.equals(before)) {
+      wroteNothing = true;
       return after;
     }
     // The detail shows each transfer's other side, and any change to the other side shows here
@@ -709,6 +713,7 @@ public final class TxnStore {
     TxnRecord t = txn(uid);
     MoveAcct to = moveAccount(ACCOUNT.UID.eq(accountUid));
     if (to != null && to.id() == t.getAccountId()) {
+      wroteNothing = true;
       return detail(t.getId());
     }
     requireVersion(t, version);
@@ -751,6 +756,11 @@ public final class TxnStore {
     t.update();
     touch(t.getId());
     return detail(t.getId());
+  }
+
+  /** Whether the book already had what the write asked for, so that nothing was written. */
+  boolean wroteNothing() {
+    return wroteNothing;
   }
 
   /** The uids of the finished statements that this store's writes made unfinished. */

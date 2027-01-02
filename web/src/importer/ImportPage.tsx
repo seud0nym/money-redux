@@ -16,6 +16,7 @@ import {
 } from '@mantine/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ReadFailed } from '../app/ReadFailed'
 import { errorText } from '../api/errors'
 import { shownBook } from '../api/whichBook'
 import { EncryptBook, RekeyDoneNotice } from '../book/EncryptionSettings'
@@ -254,7 +255,8 @@ export function ImportPage({
   if (info.isPending) {
     return <Loader aria-label={t('import.loading')} />
   }
-  if (info.isError) {
+  // A later read that fails keeps the form, with the file and password chosen.
+  if (!info.data) {
     return <Alert color="red">{t('import.failed')}</Alert>
   }
   // The generated types mark every object property optional; the server always sends these.
@@ -280,6 +282,11 @@ export function ImportPage({
   return (
     <Stack>
       <Title order={1}>{t('import.title')}</Title>
+      {/* What the last read said, a refused re-import's removals among it, may no longer be so: no
+          import is sent until it is read again. */}
+      {info.isError && (
+        <ReadFailed message={t('import.failed')} onRetry={() => void info.refetch()} />
+      )}
       {/* Encrypting takes the app off the screen: what came of it is told when it is back. */}
       <RekeyDoneNotice encryptionOnly />
 
@@ -412,7 +419,7 @@ export function ImportPage({
               </>
             )}
             <Group>
-              <Button type="submit" disabled={!file || !ready || running}>
+              <Button type="submit" disabled={!file || !ready || running || info.isError}>
                 {t('import.start')}
               </Button>
               {back}
