@@ -620,6 +620,25 @@ class BookRekeyApiTest {
   }
 
   @Test
+  void aThrottledRequestLeavesAnotherWindowsPendingRotation() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("rotate-throttled.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    String recovery = shown(beginRotate());
+    for (int i = 0; i < UnlockThrottle.FREE_FAILURES; i++) {
+      assertError(decrypt(WRONG_PASSWORD, "true"), 401, "UNLOCK_FAILED");
+    }
+    // The throttle's clock is frozen: every later attempt waits, even with the right password.
+    assertError(beginRotate(), 429, "UNLOCK_THROTTLED");
+    assertError(decrypt(PASSWORD, "true"), 429, "UNLOCK_THROTTLED");
+    assertError(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), 429, "UNLOCK_THROTTLED");
+    assertState(finish("/api/book/rotate", lastGroup(recovery)), "UNLOCKED", true);
+    assertNothingLogged();
+  }
+
+  @Test
   void aRemovalOfEncryptionThatFailsLeavesAPendingRotation() throws Exception {
     Path file = tmp.resolve(CANARY_DIR).resolve("rotate-decrypt-failed.sqlite");
     encryptedBook(file);
