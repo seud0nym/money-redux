@@ -143,7 +143,7 @@ in `books/` when the list was made again.
 
 - **`POST /api/books`** answers 201 with the `id` of a book that is still to be made. The routes of the first setup make
   it, when `X-MoneyRedux-Book` names that id: `POST /api/book/setup/plain`, or `/api/book/setup/key` and
-  `/api/book/setup/encrypted`, then `POST /api/book/new` with its name and base currency; or `POST /api/import`; or
+  `/api/book/setup/encrypted` (which takes the `issuanceId` the first one answered), then `POST /api/book/new` with its name and base currency; or `POST /api/import`; or
   `POST /api/book/restore`. In standalone it closes the open book.
 - **It goes in `books/<id>/`**, a folder only the app's user can read, made when the first file is written.
 - **It is in the list once it has its name and base currency.** Until then only whoever began it can use it, `GET /api/books` does
