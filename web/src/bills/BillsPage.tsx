@@ -209,10 +209,12 @@ export function BillsPage() {
   const locale = useFormatLocale()
   const units = useMinorUnits()
   if (units.isPending) return <Loader aria-label={t('bills.loading')} />
-  if (units.isError) return <Alert color="red">{t('bills.failed')}</Alert>
+  // A later read that fails is said above the page, and takes away no dialog being typed in.
+  if (!units.data) return <Alert color="red">{t('bills.failed')}</Alert>
   return (
     <Stack>
       <Title order={1}>{t('bills.title')}</Title>
+      {units.isError && <Alert color="red">{t('bills.failed')}</Alert>}
       <BillsSection units={units.data} locale={locale} />
       <ForecastSection />
     </Stack>

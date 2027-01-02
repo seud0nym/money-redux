@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { vi } from 'vitest'
@@ -64,8 +64,10 @@ const listQueries = () =>
     .filter((c) => c[0] === '/api/categories')
     .map((c) => (c[1] as Options).params!.query!)
 
+let client: ReturnType<typeof createQueryClient>
+
 function renderPage() {
-  const client = createQueryClient()
+  client = createQueryClient()
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider>
@@ -184,6 +186,17 @@ describe('categories page', () => {
     await waitFor(() => expect(put).toHaveBeenCalled())
     expect(put.mock.calls[0][1].params).toEqual({ path: { uid: 'c-5' }, query: { version: 7 } })
     expect(put.mock.calls[0][1].body).toEqual({ name: 'Canary Trips', hidden: true })
+  })
+
+  it('keeps what is typed when the category cannot be read again', async () => {
+    renderPage()
+    const dialog = await openEditor()
+    await userEvent.type(within(dialog).getByLabelText('Name'), ' edited')
+    get.mockResolvedValue({ data: undefined, error: {} })
+    // As after a change made in another window.
+    await act(() => client.invalidateQueries())
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Canary Travel edited')
   })
 
   it('says when the name is already used', async () => {

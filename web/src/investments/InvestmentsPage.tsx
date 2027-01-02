@@ -524,11 +524,13 @@ export function InvestmentsPage() {
   const collapse = useCollapsed('money-redux.investments.collapsed')
 
   if (isPending || units.isPending) return <Loader aria-label={t('investments.loading')} />
-  if (isError || units.isError) return <Alert color="red">{t('investments.failed')}</Alert>
+  // A later read that fails is said above the list, and takes away no price being typed.
+  if (!data || !units.data) return <Alert color="red">{t('investments.failed')}</Alert>
 
   const shown = data.filter((a) => showClosed || !a.closed)
   return (
     <Stack>
+      {(isError || units.isError) && <Alert color="red">{t('investments.failed')}</Alert>}
       <Group justify="space-between">
         <Title order={1}>{t('investments.title')}</Title>
         <Group>

@@ -254,7 +254,8 @@ export function ImportPage({
   if (info.isPending) {
     return <Loader aria-label={t('import.loading')} />
   }
-  if (info.isError) {
+  // A later read that fails keeps the form, with the file and password chosen.
+  if (!info.data) {
     return <Alert color="red">{t('import.failed')}</Alert>
   }
   // The generated types mark every object property optional; the server always sends these.
@@ -280,6 +281,7 @@ export function ImportPage({
   return (
     <Stack>
       <Title order={1}>{t('import.title')}</Title>
+      {info.isError && <Alert color="red">{t('import.failed')}</Alert>}
       {/* Encrypting takes the app off the screen: what came of it is told when it is back. */}
       <RekeyDoneNotice encryptionOnly />
 

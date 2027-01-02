@@ -66,14 +66,16 @@ export function PayeeMerge({ uid, onClose }: { uid: string; onClose: () => void 
   const from = usePayee(uid)
   return (
     <Modal opened onClose={onClose} title={t('lists.merge.payeeTitle')}>
-      {from.isError ? (
-        <Alert color="red" role="alert">
+      {/* A later read that fails is said beside the form, which keeps what was typed. */}
+      {from.isError && (
+        <Alert color="red" role="alert" mb="sm">
           {listError(t, from.error)}
         </Alert>
-      ) : from.data ? (
+      )}
+      {from.data ? (
         <Steps from={from.data} onClose={onClose} />
       ) : (
-        <Loader aria-label={t('lists.loading')} />
+        !from.isError && <Loader aria-label={t('lists.loading')} />
       )}
     </Modal>
   )

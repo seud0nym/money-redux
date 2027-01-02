@@ -107,25 +107,25 @@ function BillSession({ uid, from }: { uid?: string; from?: TxnDetail }) {
     setReloads((n) => n + 1)
   }
 
-  if (accounts.isError || units.isError || (schedule.isError && !snapshot)) {
-    return (
-      <Alert color="red">
-        {schedule.isError ? errorText(t, schedule.error) : t('bills.failed')}
-      </Alert>
-    )
-  }
+  // A later read that fails is said above the form, which keeps what was typed.
+  const failure = (schedule.isError || accounts.isError || units.isError) && (
+    <Alert color="red">{schedule.isError ? errorText(t, schedule.error) : t('bills.failed')}</Alert>
+  )
   if (!accounts.data || !units.data || (uid && !snapshot)) {
-    return <Loader aria-label={t('bills.loading')} />
+    return failure || <Loader aria-label={t('bills.loading')} />
   }
   return (
-    <BillForm
-      key={reloads}
-      schedule={snapshot}
-      from={from}
-      accounts={accounts.data.accounts ?? []}
-      units={units.data}
-      onReload={() => void reload()}
-    />
+    <>
+      {failure}
+      <BillForm
+        key={reloads}
+        schedule={snapshot}
+        from={from}
+        accounts={accounts.data.accounts ?? []}
+        units={units.data}
+        onReload={() => void reload()}
+      />
+    </>
   )
 }
 

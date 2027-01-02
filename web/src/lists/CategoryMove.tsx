@@ -90,14 +90,16 @@ export function CategoryMove({ uid, onClose }: { uid: string; onClose: () => voi
   const failed = from.error ?? categories.error
   return (
     <Modal opened onClose={onClose} title={t('lists.move.title')}>
-      {failed ? (
-        <Alert color="red" role="alert">
+      {/* A later read that fails is said beside the form, which keeps what was typed. */}
+      {failed && (
+        <Alert color="red" role="alert" mb="sm">
           {listError(t, failed)}
         </Alert>
-      ) : from.data && categories.data ? (
+      )}
+      {from.data && categories.data ? (
         <Form from={from.data} categories={categories.data} onClose={onClose} />
       ) : (
-        <Loader aria-label={t('lists.loading')} />
+        !failed && <Loader aria-label={t('lists.loading')} />
       )}
     </Modal>
   )
