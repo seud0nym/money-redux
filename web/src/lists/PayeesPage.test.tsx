@@ -292,6 +292,15 @@ describe('payees page', () => {
     })
   })
 
+  it('offers the read again on the confirmation when the payees cannot be read', async () => {
+    renderPage()
+    await chooseMerge()
+    get.mockResolvedValue({ data: undefined, error: {} })
+    await act(() => client.invalidateQueries({ queryKey: ['payees', 'targets'] }))
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeDisabled()
+  })
+
   it('does not merge when the confirmation is cancelled', async () => {
     renderPage()
     await chooseMerge()

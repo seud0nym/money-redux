@@ -33,19 +33,30 @@ function Steps({
     options.unshift({ value: into.uid, label: into.name })
   }
 
+  // Said on both steps: it holds the merge back.
+  const unfound = targets.isError && (
+    <ReadFailed message={t('lists.payees.failed')} onRetry={() => void targets.refetch()} />
+  )
+
   if (confirming && into) {
     return (
-      <MergeConfirm
-        from={from.name ?? ''}
-        into={into.name}
-        error={merge.isError ? listError(t, merge.error) : undefined}
-        pending={merge.isPending}
-        disabled={unread || targets.isError}
-        onCancel={onClose}
-        onConfirm={() =>
-          merge.mutate({ uid: from.uid ?? '', version, intoUid: into.uid }, { onSuccess: onClose })
-        }
-      />
+      <>
+        {unfound}
+        <MergeConfirm
+          from={from.name ?? ''}
+          into={into.name}
+          error={merge.isError ? listError(t, merge.error) : undefined}
+          pending={merge.isPending}
+          disabled={unread || targets.isError}
+          onCancel={onClose}
+          onConfirm={() =>
+            merge.mutate(
+              { uid: from.uid ?? '', version, intoUid: into.uid },
+              { onSuccess: onClose },
+            )
+          }
+        />
+      </>
     )
   }
   return (
@@ -55,9 +66,7 @@ function Steps({
         value={search}
         onChange={(e) => setSearch(e.currentTarget.value)}
       />
-      {targets.isError && (
-        <ReadFailed message={t('lists.payees.failed')} onRetry={() => void targets.refetch()} />
-      )}
+      {unfound}
       <NativeSelect
         label={t('lists.merge.into')}
         value={into?.uid ?? ''}
