@@ -40,8 +40,15 @@ describe('an amount that was not read exactly', () => {
   it('makes a sum with it one too, while other sums are exact at any size', () => {
     const most = Number.MAX_SAFE_INTEGER
     expect(addCents(most, 2)).toBe(9007199254740993n)
-    expect(addCents(addCents(5n, -Infinity), most)).toBe(-Infinity)
+    expect(addCents(addCents(5n, Infinity), most)).toBe(Infinity)
+    expect(addCents(0n, -Infinity)).toBe(-Infinity)
+  })
+
+  it('makes a sum unknown with an amount of the other sign, which may bring it below the limit', () => {
+    expect(addCents(Infinity, -5)).toBeNaN()
+    expect(addCents(5n, -Infinity)).toBeNaN()
     expect(addCents(Infinity, -Infinity)).toBeNaN()
+    expect(addCents(addCents(Infinity, -5), 7)).toBeNaN()
   })
 })
 

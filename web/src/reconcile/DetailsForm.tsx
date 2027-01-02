@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useUnsavedDraft } from '../app/unsaved'
 import { parseAmount } from '../lib/amount'
 import { today } from '../lib/date'
-import { formatMoney } from '../lib/money'
+import { addCents, formatMoney } from '../lib/money'
 import { kindOfAmount, REGISTER_KINDS } from '../register/draft'
 import type { EntryContext } from '../register/draft'
 import { TargetPicker } from '../register/pickers'
@@ -64,11 +64,11 @@ export function DetailsForm({
   // What is reconciled apart from this statement: what its opening balance should be.
   const reconciled =
     detail?.statement && detail.openingDifferenceCents != null
-      ? detail.statement.openingBalanceCents - detail.openingDifferenceCents
+      ? addCents(detail.statement.openingBalanceCents, -detail.openingDifferenceCents)
       : list.reconciledBalanceCents
   const typed = parseAmount(draft.opening, digits, ctx.locale)
-  const off = typed === null ? 0 : printed(typed, card) - reconciled
-  const money = (cents: number) => formatMoney(cents, ctx.currency, digits, ctx.locale)
+  const off = typed === null ? 0 : Number(addCents(printed(typed, card), -reconciled))
+  const money = (cents: bigint | number) => formatMoney(cents, ctx.currency, digits, ctx.locale)
 
   function set(change: Partial<DetailsDraft>) {
     setDraft((d) => ({ ...d, ...change }))

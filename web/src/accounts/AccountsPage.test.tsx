@@ -308,6 +308,12 @@ describe('investment accounts', () => {
     expect(figuresOf('Everyday')).toEqual(['$11.00', '$11.00'])
   })
 
+  it('shows a total as unknown when another amount may bring it below the limit', async () => {
+    show([invest('i-1', 'Canary Shares', Infinity), invest('i-2', 'Canary Short', -500)])
+    await loaded('Canary Shares')
+    expect(figuresOf('Investing')).toEqual([DASH, DASH])
+  })
+
   it('totals cash that values share as unknown when it was not read exactly', async () => {
     const cash = { ...cashOf(['i-1', 'i-2']), balanceCents: Infinity }
     show([invest('i-1', 'Canary Shares', Infinity), invest('i-2', 'Canary Funds', Infinity), cash])

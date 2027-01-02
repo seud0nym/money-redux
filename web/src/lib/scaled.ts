@@ -26,6 +26,11 @@ export function isExact(value: bigint | number | string): boolean {
   return typeof value !== 'number' || Number.isSafeInteger(value)
 }
 
+/** Whether an integer is known to be past 2^53 - 1, either sign, the largest amount the server takes. */
+export function isPastLimit(value: bigint | number): boolean {
+  return value > Number.MAX_SAFE_INTEGER || value < -Number.MAX_SAFE_INTEGER
+}
+
 /**
  * An integer scaled by 10^`scale`, formatted exactly by `format`. A number past what is exact, such as an amount
  * the API client marked, is only said to be more than the limit, or less for a negative one.
@@ -36,7 +41,7 @@ export function formatInteger(
   scale: number,
 ): string {
   if (Number.isNaN(value)) return UNKNOWN
-  if (typeof value !== 'number' || Math.abs(value) <= Number.MAX_SAFE_INTEGER) {
+  if (typeof value !== 'number' || !isPastLimit(value)) {
     return format.format(decimalString(value, scale))
   }
   const limit = value > 0 ? Number.MAX_SAFE_INTEGER : -Number.MAX_SAFE_INTEGER

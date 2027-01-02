@@ -664,6 +664,26 @@ describe('a statement whose difference is past what is read exactly', () => {
     expect(screen.getByRole('button', { name: 'Enter adjustment' })).toBeDisabled()
   })
 
+  it('can have its adjustment replaced, as what it becomes is worked out without the old one', async () => {
+    statements = [statement({ openingBalanceCents: 0, closingBalanceCents: 200 })]
+    TXNS.push({ uid: 't-4', amountCents: -most, payeeName: 'Canary Adjustment' })
+    ticked = new Set(['t-4'])
+    override = (c) => {
+      if (c.method !== 'GET' || c.path !== '/api/statements/{uid}') return undefined
+      const adjustment = { transactionUid: 't-4', amountCents: -most, ticked: true }
+      return { data: { ...detail(statements[0]), adjustment } }
+    }
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    expect(difference()).toHaveTextContent('>$90,071,992,547,409.91')
+    await user.click(screen.getByRole('button', { name: 'Enter adjustment' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Enter an adjustment' })
+    expect(
+      within(dialog).getByText(/Changes the adjustment entered before to \$2.00/),
+    ).toBeInTheDocument()
+  })
+
   it('can have its details put right', async () => {
     const user = userEvent.setup()
     show()

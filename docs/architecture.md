@@ -549,8 +549,9 @@ double, which holds whole numbers exactly only up to 2^53 - 1 (9,007,199,254,740
 - **An amount past the limit can still be in an answer**, from an import or worked out from others, such as a holding's
   value or a statement's difference. The server sends its exact digits. The web marks that one figure as not read
   exactly (`web/src/api/client.ts`): it is shown as more than the limit (`>$90,071,992,547,409.91`), or less for a
-  negative one, and so is a sum with it. Nothing else in the answer is affected, so the price, account or statement
-  behind the figure can still be put right. The web sends no such figure back (`FIGURE_TOO_LARGE`), and the server
+  negative one, and so is a sum with it, or as unknown when the sum has amounts of the other sign, which may bring it
+  below the limit. Nothing else in the answer is affected, so the price, account or statement behind the figure can
+  still be put right. The web sends no such figure back (`FIGURE_TOO_LARGE`), and the server
   enters no valuation or statement adjustment past the limit.
 - **Why not strings for everything.** Amounts are read and compared on nearly every screen, and no household amount
   comes near the limit. **Why not a limit for everything.** A high-priced share, or many units of a cheap one, could then

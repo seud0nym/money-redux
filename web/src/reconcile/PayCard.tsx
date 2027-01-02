@@ -17,7 +17,7 @@ import { ApiError, errorText } from '../api/errors'
 import type { Bill } from '../bills/useBills'
 import { formatAmountInput, parseAmount } from '../lib/amount'
 import { dateFormatter, today } from '../lib/date'
-import { formatMoney } from '../lib/money'
+import { addCents, formatMoney } from '../lib/money'
 import { newUid } from '../lib/uid'
 import type { EntryContext } from '../register/draft'
 import type { AccountSummary } from '../register/pickers'
@@ -262,7 +262,7 @@ function BillPayment({ bill, ...props }: PaymentProps & { bill: Bill }) {
   const details = useDetails(props, bill.dueOn ?? '')
   const pay = usePayByBill(props.statementUid)
   const [error, setError] = useState<unknown>()
-  const money = (cents: number) =>
+  const money = (cents: bigint | number) =>
     formatMoney(cents, ctx.currency, ctx.minorUnits(ctx.currency), ctx.locale)
   // The card's own schedule takes the money from the account its line names.
   const own = bill.accountUid === ctx.accountUid
@@ -271,7 +271,10 @@ function BillPayment({ bill, ...props }: PaymentProps & { bill: Bill }) {
     (l) => !own && l.transferAccountUid !== ctx.accountUid,
   )
   // Signed as the bill's account sees them: money out of it is negative.
-  const otherCents = otherLines.reduce((sum, l) => sum - l.amountCents, 0)
+  const otherCents = otherLines.reduce<bigint | number>(
+    (sum, l) => addCents(sum, -l.amountCents),
+    0n,
+  )
 
   function submit() {
     setError(undefined)

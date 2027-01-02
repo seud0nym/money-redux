@@ -30,8 +30,8 @@ export function chargesInterest(kind: string | undefined): boolean {
 }
 
 /** An amount of the API (the ledger's sign) as the statement prints it, and the other way round. */
-export function printed(cents: number, card: boolean): number {
-  return card && cents !== 0 ? -cents : cents
+export function printed<T extends bigint | number>(cents: T, card: boolean): T {
+  return card && cents ? (-cents as T) : cents
 }
 
 /** Fees or interest as typed. */

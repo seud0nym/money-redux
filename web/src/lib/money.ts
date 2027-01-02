@@ -50,9 +50,11 @@ export function formatUnitPrice(
 }
 
 /**
- * The sum of two amounts, exact at any size. With one the API client marked as not read exactly (Infinity), the
- * sum is marked too, and so shown as more than the limit.
+ * The sum of two amounts, exact at any size. One the API client marked as not read exactly (Infinity) is known only
+ * to be past the limit: so is the sum with an amount of the same sign, but with one of the other sign it is unknown
+ * (NaN, shown as a dash).
  */
 export function addCents(a: bigint | number, b: bigint | number): bigint | number {
-  return isExact(a) && isExact(b) ? BigInt(a) + BigInt(b) : Number(a) + Number(b)
+  if (isExact(a) && isExact(b)) return BigInt(a) + BigInt(b)
+  return (a < 0 && b > 0) || (a > 0 && b < 0) ? NaN : Number(a) + Number(b)
 }

@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
-import { formatMoney } from '../lib/money'
-import { isExact } from '../lib/scaled'
+import { addCents, formatMoney } from '../lib/money'
+import { isPastLimit } from '../lib/scaled'
 import { NO_TARGET } from '../register/draft'
 import type { EntryContext, Target } from '../register/draft'
 import { TargetPicker } from '../register/pickers'
@@ -69,8 +69,8 @@ export function Ticking({
   )
   const isTicked = (rowUid: string) => ticks.pending.get(rowUid) ?? tickedOnServer.has(rowUid)
 
-  const money = (cents: number) => formatMoney(cents, ctx.currency, digits, ctx.locale)
-  const shown = (cents: number) => money(printed(cents, card))
+  const money = (cents: bigint | number) => formatMoney(cents, ctx.currency, digits, ctx.locale)
+  const shown = (cents: bigint | number) => money(printed(cents, card))
   // Ticks sent meanwhile would be refused: auto-balance moves the statement's version on.
   const waiting = ticks.pending.size > 0 || auto.isPending
   // An answer is of the figures and transactions there were: a change to either makes it old.
@@ -79,11 +79,15 @@ export function Ticking({
   const leftOut = new Set(picked === undefined ? [] : current?.result.answers?.[picked]?.leftOut)
   const balanced = statement.differenceCents === 0
   const openingOff = detail.openingDifferenceCents ?? 0
-  // An adjustment entered before is changed, not added to: what it becomes counts its own amount.
   const adjustment = detail.adjustment
-  const adjustmentCents =
-    statement.differenceCents +
-    (adjustment && isTicked(adjustment.transactionUid ?? '') ? adjustment.amountCents : 0)
+  // An adjustment entered before is changed, not added to, so it is left out. Worked out from the amounts, as the
+  // server does: the difference with the old one in it may be too large to have been read exactly.
+  const adjustmentCents = transactions
+    .filter((r) => r.ticked && r.transaction?.uid !== adjustment?.transactionUid)
+    .reduce(
+      (sum, r) => addCents(sum, -r.transaction!.amountCents),
+      addCents(statement.closingBalanceCents, -statement.openingBalanceCents),
+    )
 
   /** The first transaction left out, in the list's order, is brought into view. */
   function show(uids: string[]) {
@@ -168,7 +172,7 @@ export function Ticking({
               <Text size="sm" c="dimmed">
                 {t('reconcile.openingDiffers', {
                   difference: money(Math.abs(openingOff)),
-                  reconciled: shown(statement.openingBalanceCents - openingOff),
+                  reconciled: shown(addCents(statement.openingBalanceCents, -openingOff)),
                 })}
               </Text>
             )}
@@ -200,7 +204,7 @@ export function Ticking({
                 size="xs"
                 variant="default"
                 // The server takes no adjustment past the limit: the details must be put right.
-                disabled={waiting || !isExact(adjustmentCents)}
+                disabled={waiting || isPastLimit(adjustmentCents)}
                 onClick={() => setAdjusting(true)}
               >
                 {t('reconcile.adjust.button')}
@@ -278,7 +282,7 @@ export function Ticking({
           body={t(
             !adjustment
               ? 'reconcile.adjust.body'
-              : adjustmentCents === 0
+              : adjustmentCents === 0n
                 ? 'reconcile.adjust.remove'
                 : 'reconcile.adjust.change',
             {
