@@ -102,6 +102,28 @@ export const CHANGE_BATCH_MS = 1_000
 /** The changes after which a window reads everything it shows again. */
 const READ_ALL = ['transaction', 'account', 'payee', 'category']
 
+/**
+ * The first part of the keys of what no change to the book's rows can alter, so such a change does
+ * not read it again. A read of the book's state that failed would take the app, and what is typed
+ * in it, off the screen; new format settings would change what typed amounts and dates mean.
+ */
+const NOT_ROWS = new Set([
+  'about',
+  'account-numbers',
+  'book-state',
+  'books',
+  'currencies',
+  'format-settings',
+  'health',
+  'import',
+  'machine-key',
+  'new-book',
+  'settings',
+  'sign-in',
+  'sign-in-unlock',
+  'users',
+])
+
 /** The wait before try number `attempt` (0 for the first retry after a drop). */
 export function reconnectDelay(attempt: number) {
   return RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)]
@@ -403,13 +425,15 @@ export function useImportEvents(): boolean {
         }
         // A transaction, an account, a payee or a category changed. Balances, names and what follows
         // from them show in registers, bills, the forecast, statements, investments and reports, so
-        // everything shown is read again. An open editor keeps what it first read, and a
+        // every such read on screen is made again. An open editor keeps what it first read, and a
         // statement's ticks still being sent stay ticked, so its next save is refused as stale
         // rather than anything typed being lost.
         if (message.type === 'change' && READ_ALL.includes(message.entity ?? '')) {
           batch ??= setTimeout(() => {
             batch = undefined
-            void client.invalidateQueries()
+            void client.invalidateQueries({
+              predicate: (q) => !NOT_ROWS.has(String(q.queryKey[0])),
+            })
           }, CHANGE_BATCH_MS)
           return
         }

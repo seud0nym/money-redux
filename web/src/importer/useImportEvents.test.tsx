@@ -320,6 +320,22 @@ describe('the window WebSocket', () => {
       },
     )
 
+    it('does not read again what no change to the rows can alter', async () => {
+      const client = createQueryClient()
+      const keys = ['book-state', 'books', 'format-settings', 'settings', 'currencies', 'accounts']
+      for (const key of keys) client.setQueryData([key], [])
+      render(
+        <QueryClientProvider client={client}>
+          <Probe />
+        </QueryClientProvider>,
+      )
+
+      send('transaction')
+      await wait(CHANGE_BATCH_MS)
+
+      expect(keys.filter((k) => client.getQueryState([k])?.isInvalidated)).toEqual(['accounts'])
+    })
+
     it('reads once for many writes in a row, and again for one after', async () => {
       const { counts } = await watch()
 
