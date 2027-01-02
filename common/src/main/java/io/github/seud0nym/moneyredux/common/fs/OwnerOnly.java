@@ -21,6 +21,7 @@ import java.nio.file.attribute.UserPrincipal;
 import java.nio.file.attribute.UserPrincipalNotFoundException;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -218,14 +219,19 @@ public final class OwnerOnly {
 
   /**
    * True if the folder is a real folder (not a link) that only its owner can use. With POSIX
-   * permissions: no group or other access, and owned by the current user. Otherwise (Windows): it
-   * is owned by the current user (or a group, as for an elevated user) and no ACL entry allows
-   * anyone but that owner. This is deliberately strict: SYSTEM and Administrators are not exempted,
-   * because they can only be recognised by their localized names. A folder the importer made, or
-   * {@link #restrict} was applied to, passes. A file system with neither view cannot be checked, so
-   * is not private; nor is a folder with no ACL entries (see {@link #allowsOnly}).
+   * permissions: no group or other access, and owned by the account this process runs as. Otherwise
+   * (Windows): it is owned by that account (or a group, as for an elevated user) and no ACL entry
+   * allows anyone but that owner. This is deliberately strict: SYSTEM and Administrators are not
+   * exempted, because they can only be recognised by their localized names. A folder the importer
+   * made, or {@link #restrict} was applied to, passes. A file system with neither view cannot be
+   * checked, so is not private; nor is a folder with no ACL entries (see {@link #allowsOnly}), or
+   * one owned by a user when the process's account cannot be found.
    */
   public static boolean isPrivateDirectory(Path dir) throws IOException {
+    return isPrivateDirectory(dir, ProcessHandle.current().info().user());
+  }
+
+  static boolean isPrivateDirectory(Path dir, Optional<String> processUser) throws IOException {
     if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
         || !(supports(dir, "posix") || supports(dir, "acl"))) {
       return false;
@@ -235,32 +241,38 @@ public final class OwnerOnly {
       boolean shared =
           Files.getPosixFilePermissions(dir, LinkOption.NOFOLLOW_LINKS).stream()
               .anyMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_"));
-      UserPrincipal me =
-          dir.getFileSystem()
-              .getUserPrincipalLookupService()
-              .lookupPrincipalByName(System.getProperty("user.name"));
-      return !shared && owner.equals(me);
+      return !shared && isAccount(owner, processUser, dir);
     }
     // The owner is the current user, or a group (an elevated user's files are owned by the
     // Administrators group): whoever else could own it could not be made to share it by us, and
     // an owner can always rewrite the ACL.
-    if (!(owner instanceof GroupPrincipal)) {
-      UserPrincipal me;
-      try {
-        me =
-            dir.getFileSystem()
-                .getUserPrincipalLookupService()
-                .lookupPrincipalByName(System.getProperty("user.name"));
-      } catch (UserPrincipalNotFoundException unknown) {
-        return false;
-      }
-      if (!owner.equals(me)) {
-        return false;
-      }
+    if (!(owner instanceof GroupPrincipal) && !isAccount(owner, processUser, dir)) {
+      return false;
     }
     AclFileAttributeView view =
         Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
     return allowsOnly(view.getAcl(), owner);
+  }
+
+  /**
+   * Whether the principal is the account the process runs as, by the name the runtime reports for
+   * the process: on Windows that is qualified by its domain. {@code user.name} is not used: it has
+   * no domain, so it may not resolve, or may find another account of the same name. False if the
+   * account cannot be found.
+   */
+  private static boolean isAccount(UserPrincipal owner, Optional<String> processUser, Path dir)
+      throws IOException {
+    if (processUser.isEmpty()) {
+      return false;
+    }
+    try {
+      return owner.equals(
+          dir.getFileSystem()
+              .getUserPrincipalLookupService()
+              .lookupPrincipalByName(processUser.get()));
+    } catch (UserPrincipalNotFoundException unknown) {
+      return false;
+    }
   }
 
   /**
