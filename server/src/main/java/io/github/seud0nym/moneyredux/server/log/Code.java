@@ -99,6 +99,9 @@ public enum Code implements LogCode {
       EnumSet.of(EXCEPTION)),
   STANDALONE_FAILED(
       "standalone.failed", Level.ERROR, EnumSet.of(STANDALONE_REASON), EnumSet.of(EXCEPTION)),
+  /** The window telling the user why a launch failed could not be shown (issue #217). */
+  FAILURE_NOTICE_FAILED(
+      "standalone.notice_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   INSTANCE_REUSED("standalone.instance_reused", Level.INFO, EnumSet.noneOf(Field.class)),
   WINDOW_OPENED("window.opened", Level.INFO, EnumSet.of(BROWSER)),
   WINDOW_OPEN_FAILED("window.open_failed", Level.ERROR, EnumSet.of(EXCEPTION)),

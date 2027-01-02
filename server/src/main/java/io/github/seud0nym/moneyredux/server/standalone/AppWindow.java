@@ -261,7 +261,7 @@ public final class AppWindow implements Standalone.WindowOpener {
   }
 
   /** The kind of browser a window uses on this OS, whether or not one is installed. */
-  private static Browser browserFor(String osName) {
+  static Browser browserFor(String osName) {
     return osName != null && osName.toLowerCase(Locale.ROOT).contains("win")
         ? Browser.EDGE
         : Browser.CHROME;
