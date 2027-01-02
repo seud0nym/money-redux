@@ -2113,3 +2113,84 @@ describe('creating a category from the picker', () => {
     expect(sent('POST', '/api/categories')).toHaveLength(0)
   })
 })
+
+describe('while a save is pending', () => {
+  /** Holds back the save's answer until `refuse` is called. */
+  function heldSave() {
+    let answer: (a: Answer) => void = () => {}
+    handler = (c) => {
+      if (c.method === 'POST' && c.path === '/api/accounts/{uid}/transactions') {
+        return new Promise<Answer>((resolve) => {
+          answer = resolve
+        })
+      }
+      return undefined
+    }
+    return { refuse: () => answer({ error: { code: 'TRANSFER_AMOUNT', params: {} } }) }
+  }
+
+  const input = (form: HTMLElement, label: string) =>
+    within(form).getByLabelText(label, { selector: 'input' })
+
+  async function pending(form: HTMLElement) {
+    await within(form).findByLabelText('Saving')
+  }
+
+  it('no field or the type can be changed, and the field in use keeps the focus', async () => {
+    const user = userEvent.setup()
+    const save = heldSave()
+    renderPage()
+    const form = await entryForm()
+    await user.type(input(form, 'Payee'), 'Canary New')
+    await user.type(input(form, 'Memo'), 'Canary memo')
+    await user.type(input(form, 'Amount'), '5')
+    await user.type(input(form, 'Memo'), '{Enter}')
+    await pending(form)
+
+    const labels = ['Date', 'Number', 'Payee', 'Category', 'Memo', 'Amount']
+    for (const label of labels) expect(input(form, label)).toHaveAttribute('readonly')
+    expect(input(form, 'Memo')).toHaveFocus()
+    await user.keyboard(' typed late')
+    expect(input(form, 'Memo')).toHaveValue('Canary memo')
+    await user.click(input(form, 'Category'))
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+
+    await user.click(within(form).getByRole('radio', { name: 'Deposit' }))
+    expect(within(form).getByRole('radio', { name: 'Payment' })).toBeChecked()
+    await user.click(within(form).getByRole('checkbox', { name: 'Cleared' }))
+    expect(within(form).getByRole('checkbox', { name: 'Cleared' })).not.toBeChecked()
+    expect(within(form).getByRole('button', { name: 'Split' })).toBeDisabled()
+    expect(within(form).getByRole('button', { name: 'Common payments' })).toBeDisabled()
+
+    await user.click(input(form, 'Memo'))
+    save.refuse()
+    await within(form).findByText(/other account's currency/)
+    expect(input(form, 'Memo')).toHaveFocus()
+    for (const label of labels) expect(input(form, label)).not.toHaveAttribute('readonly')
+    await user.keyboard(' again')
+    expect(input(form, 'Memo')).toHaveValue('Canary memo again')
+    expect(within(form).getByRole('button', { name: 'Split' })).toBeEnabled()
+    await user.click(within(form).getByRole('radio', { name: 'Deposit' }))
+    expect(within(form).getByRole('radio', { name: 'Deposit' })).toBeChecked()
+    expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1)
+  })
+
+  it('the accounts of a transfer and its other amount cannot be changed', async () => {
+    const user = userEvent.setup()
+    const save = heldSave()
+    renderPage()
+    const form = await entryForm()
+    await user.click(within(form).getByRole('radio', { name: 'Transfer' }))
+    await pick(user, input(form, 'To'), 'Euro', 'Canary Euro')
+    await user.type(input(form, 'Amount'), '5')
+    await user.type(input(form, 'Amount in EUR'), '4{Enter}')
+    await pending(form)
+
+    for (const label of ['From', 'To', 'Pay to', 'Amount in EUR']) {
+      expect(input(form, label)).toHaveAttribute('readonly')
+    }
+    save.refuse()
+    await within(form).findByText(/other account's currency/)
+    expect(input(form, 'To')).not.toHaveAttribute('readonly')
+  })
+})
