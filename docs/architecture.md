@@ -117,27 +117,24 @@ Decided in issue #81, for v0.1, which had no sign-in. The rules stay now that th
 
 ## TLS in the app
 
-Proposed in issue #279, **not confirmed yet**. Not built either: the settings and the listener (#764), the connection's
-scheme in the rules above (#765), certificate reload (#766), and the end of `allow-plain-secrets` (#767). Until each is
+Decided in issue #279 (confirmed 2027-01-02). Not built yet: the settings and the listener (#764), the connection's
+scheme in the rules above (#765), certificate reload (#766), and the setup guide and screen text (#767). Until each is
 built, the rules above stand as they are.
 
-The rule for secrets (above) already refuses a password or a key over plain HTTP, but `allow-plain-secrets` turns it off,
-and the app cannot check the link from a proxy: it takes the proxy's word, and the docs ask the operator to protect
-that link. The rule also makes a proxy necessary for any household that signs in from another device.
+The rule for secrets (above) already refuses a password or a key over plain HTTP. What the app cannot do is check the
+link from a proxy: it takes the proxy's word, and the docs ask the operator to protect that link. The rule also makes a
+proxy necessary for any household that signs in from another device.
 
 | Option | For | Against |
 |---|---|---|
 | A. No change: TLS only from a proxy | Nothing to build; a proxy such as Caddy also gets and renews the certificate | The link from a proxy on another machine stays the operator's to protect, and the app cannot tell when it is not; without a proxy, no other device can sign in unless the rule is turned off |
-| B. Optional TLS in the app, from certificate and key files | No proxy needed; a proxy on another machine can reach the app over TLS, and with TLS on nothing reaches it any other way; the web server the app uses (Jetty) has it, so no new dependency | Settings, file checks and certificate reload to build and keep; the operator still needs a certificate that the household's browsers trust; `allow-plain-secrets` still turns the rule off |
-| **C. B, and TLS required for secrets when no trusted proxy is configured** | As B, and no setting turns the rule off | As B, without the last point; trying the container on one PC needs a certificate or a proxy too, as its requests do not come from loopback |
+| **B. Optional TLS in the app, from certificate and key files** | No proxy needed; a proxy on another machine can reach the app over TLS, and with TLS on nothing reaches it any other way; the web server the app uses (Jetty) has it, so no new dependency | Settings, file checks and certificate reload to build and keep; the operator still needs a certificate that the household's browsers trust |
+| C. B, and TLS required for secrets when no trusted proxy is configured | No setting turns the rule off | Only `allow-plain-secrets` does that now, by choice and with a warning at every start; without it, trying the container on one PC would need a certificate or a proxy, as its requests do not come from loopback |
 
-**Proposed: C.**
+**Decision: B.**
 
-- **Every route that carries a secret needs one of three things:** a loopback client, a connection over the app's own
-  TLS, or a trusted proxy that reports `https`. `allow-plain-secrets` is removed. A server that still has it turned on
-  refuses to start and names it, so that an upgrade does not end in a sign-in refused with no cause shown.
-- **A server with neither TLS nor a trusted proxy still starts,** for use on the machine itself, and logs a warning that no
-  other device can sign in.
+- **Off unless set.** Without the two settings below nothing changes: plain HTTP, the rule for secrets, and its opt-out
+  `allow-plain-secrets`.
 - **Two settings, both or neither,** in server mode only: `tls-certificate-file` (PEM, the server's certificate first,
   then the chain) and `tls-key-file` (PEM, not encrypted: PKCS #8, PKCS #1 or SEC 1, since certificate tools differ in
   which they write). They are ordinary path settings, and like every path are never logged.
