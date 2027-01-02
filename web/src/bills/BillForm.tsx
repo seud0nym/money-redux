@@ -185,7 +185,13 @@ function BillForm({
   const save = useSaveSchedule()
   const end = useEndSchedule()
   const remove = useDeleteSchedule()
+  // While a write is on its way nothing typed or picked is taken: going to the list when it succeeds
+  // would lose it. Text fields are also read only, not disabled, so that the field in use keeps the
+  // focus; a select or a checkbox has no read only, so its change is just dropped.
   const busy = save.isPending || end.isPending || remove.isPending
+  const update = (change: (d: ScheduleDraft) => ScheduleDraft) => {
+    if (!busy) setDraft(change)
+  }
 
   const live = contextFor(draft.accountUid)
   // As in the register: an amount typed keeps the currency it was typed in, so that the server can
@@ -208,13 +214,13 @@ function BillForm({
   const typeKind = draft.type === 'deposit' ? 'income' : 'expense'
   const kinds: KindBySign = { positive: typeKind, blank: typeKind }
 
-  const set = (patch: Partial<ScheduleDraft>) => setDraft((d) => ({ ...d, ...patch }))
+  const set = (patch: Partial<ScheduleDraft>) => update((d) => ({ ...d, ...patch }))
   const setLine = (change: (l: LineDraft) => LineDraft) =>
-    setDraft((d) => ({ ...d, lines: [change(d.lines[0]), ...d.lines.slice(1)] }))
+    update((d) => ({ ...d, lines: [change(d.lines[0]), ...d.lines.slice(1)] }))
 
   function setType(type: BillType) {
     // A transfer is one line to an account; leaving it, that line starts over.
-    setDraft((d) => {
+    update((d) => {
       if (type === 'transfer') {
         const first = d.lines[0]
         const keep = d.lines.length === 1 && first.target.kind === 'transfer'
@@ -226,7 +232,7 @@ function BillForm({
 
   function setAccount(accountUid: string) {
     const next = contextFor(accountUid)
-    setDraft((d) => {
+    update((d) => {
       // With no account chosen, the amounts keep the currency they were typed in, unless the
       // schedule can be saved that way: then they are in the base currency.
       if (!accountUid && !withoutAccount) return { ...d, accountUid }
@@ -382,6 +388,7 @@ function BillForm({
               />
             )}
             <PayeePicker
+              readOnly={busy}
               label={t('bills.payee')}
               text={draft.payeeText}
               pickedName={draft.payeeUid ? draft.payeeName : undefined}
@@ -392,6 +399,7 @@ function BillForm({
             />
             <Group grow align="end">
               <TextInput
+                readOnly={busy}
                 label={t('bills.amount')}
                 value={draft.amount}
                 inputMode="decimal"
@@ -405,6 +413,7 @@ function BillForm({
               />
               {draft.amountMethod === 'average' && (
                 <TextInput
+                  readOnly={busy}
                   label={t('bills.form.estimateCount')}
                   value={draft.estimateCount}
                   inputMode="numeric"
@@ -420,10 +429,13 @@ function BillForm({
                     label={t('register.entry.category')}
                     value={t('register.entry.splitSummary', { count: draft.lines.length })}
                     readOnly
-                    onClick={() => setSplitOpen(true)}
+                    onClick={() => {
+                      if (!busy) setSplitOpen(true)
+                    }}
                   />
                 ) : (
                   <TargetPicker
+                    readOnly={busy}
                     flex={1}
                     label={t('register.entry.category')}
                     text={line.targetText}
@@ -450,18 +462,20 @@ function BillForm({
                     }
                   />
                 )}
-                <Button variant="default" onClick={() => setSplitOpen(true)}>
+                <Button variant="default" disabled={busy} onClick={() => setSplitOpen(true)}>
                   {t('register.entry.split')}
                 </Button>
               </Group>
             )}
             <Group grow>
               <TextInput
+                readOnly={busy}
                 label={t('register.entry.number')}
                 value={draft.number}
                 onChange={(e) => set({ number: e.currentTarget.value })}
               />
               <TextInput
+                readOnly={busy}
                 label={t('register.entry.memo')}
                 value={draft.memo}
                 onChange={(e) => set({ memo: e.currentTarget.value })}
@@ -483,6 +497,7 @@ function BillForm({
               />
               {frequency !== 'once' && (
                 <TextInput
+                  readOnly={busy}
                   label={t('bills.form.every')}
                   value={draft.intervalCount}
                   inputMode="numeric"
@@ -508,6 +523,7 @@ function BillForm({
             </SimpleGrid>
             <Group grow>
               <TextInput
+                readOnly={busy}
                 type="date"
                 label={t('bills.form.startOn')}
                 value={draft.startOn}
@@ -515,6 +531,7 @@ function BillForm({
               />
               {stored && !ended && (
                 <TextInput
+                  readOnly={busy}
                   type="date"
                   label={t('bills.form.nextDueOn')}
                   value={draft.nextDueOn}
@@ -525,12 +542,14 @@ function BillForm({
             {frequency !== 'once' && (
               <Group grow>
                 <TextInput
+                  readOnly={busy}
                   type="date"
                   label={t('bills.form.endOn')}
                   value={draft.endOn}
                   onChange={(e) => set({ endOn: e.currentTarget.value })}
                 />
                 <TextInput
+                  readOnly={busy}
                   label={t('bills.form.maxOccurrences')}
                   value={draft.maxOccurrences}
                   inputMode="numeric"
@@ -545,6 +564,7 @@ function BillForm({
             />
             {draft.autoEnter && (
               <TextInput
+                readOnly={busy}
                 label={t('bills.form.autoEnterDays')}
                 description={t('bills.form.autoEnterDaysHint')}
                 value={draft.autoEnterDays}

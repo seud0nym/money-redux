@@ -110,6 +110,70 @@ beforeEach(() => {
 })
 
 describe('bill editor', () => {
+  it('takes no change while a save is on its way, and takes it again when refused', async () => {
+    detail = { ...schedule, lines: [{ ...schedule.lines[0], amountCents: -10000 }] }
+    let answer: (value: unknown) => void = () => {}
+    put.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    screenAt('/bills/s-1/edit')
+    const memo = await screen.findByLabelText('Memo')
+    await userEvent.type(memo, 'canary memo{Enter}')
+    await waitFor(() => expect(memo).toHaveAttribute('readonly'))
+    expect(memo).toHaveFocus()
+
+    const fields = ['Payee', 'Amount', 'Category', 'Number', 'Memo', 'Every', 'First date']
+    for (const name of [
+      ...fields,
+      'Next due',
+      'Last date (optional)',
+      'Number of payments (optional)',
+    ]) {
+      expect(screen.getByLabelText(name, { selector: 'input' })).toHaveAttribute('readonly')
+    }
+    await userEvent.keyboard(' more')
+    expect(memo).toHaveValue('canary memo')
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'deposit')
+    expect(screen.getByLabelText('Type')).toHaveValue('bill')
+    await userEvent.selectOptions(screen.getByLabelText('Pay from'), 'a-2')
+    expect(screen.getByLabelText('Pay from')).toHaveValue('a-1')
+    await userEvent.selectOptions(screen.getByLabelText('Frequency'), 'weekly')
+    expect(screen.getByLabelText('Frequency')).toHaveValue('monthly')
+    await userEvent.click(screen.getByLabelText('Enter automatically'))
+    expect(screen.getByLabelText('Enter automatically')).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Split' })).toBeDisabled()
+
+    memo.focus()
+    await act(async () =>
+      answer({ error: { code: 'STALE' }, response: new Response(null, { status: 409 }) }),
+    )
+    await screen.findByRole('alert')
+    expect(memo).toHaveFocus()
+    await userEvent.type(memo, ' more')
+    expect(memo).toHaveValue('canary memo more')
+    expect(screen.getByRole('button', { name: 'Split' })).toBeEnabled()
+  })
+
+  it.each([['End bill'], ['Delete bill']])(
+    'takes no change while %s is on its way',
+    async (action) => {
+      const hold = () => new Promise(() => {})
+      post.mockImplementation(hold)
+      del.mockImplementation(hold)
+      screenAt('/bills/s-1/edit')
+      await userEvent.click(await screen.findByRole('button', { name: action }))
+      const dialog = await screen.findByRole('dialog')
+      await userEvent.click(within(dialog).getByRole('button', { name: action }))
+      // The dialog can be closed while the write is still out.
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      const memo = screen.getByLabelText('Memo')
+      await userEvent.type(memo, 'canary')
+      expect(memo).toHaveValue('')
+      // A split bill's category field opens the split editor.
+      await userEvent.click(screen.getByLabelText('Category'))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    },
+  )
+
   it('previews the rule in words with the dates the server gives', async () => {
     screenAt('/bills/s-1/edit')
     const preview = await screen.findByTestId('preview')
